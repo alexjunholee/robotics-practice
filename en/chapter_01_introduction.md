@@ -1,191 +1,174 @@
 # Ch.1 — Introduction: What Is Spatial AI?
 
-Before diving into individual algorithms, it helps to have a map of the Spatial AI landscape. Seeing how its subfields fit together provides the context needed to understand why the techniques in later chapters matter and how they reinforce one another.
-
 ## 1.1 Defining Spatial AI
 
-**Spatial AI** refers to the family of techniques that enable machines to understand 3D space and act reliably within it. Rather than merely classifying images or recognizing objects in isolation, a Spatial AI system has to answer four coupled questions:
+When AI moves from classifying images on a screen to operating in the physical world on wheels or wings, it faces an entirely new set of questions. **Spatial AI** refers to artificial intelligence techniques that enable a machine to understand 3D space and move autonomously within it. Any machine carrying out tasks in 3D space must be able to answer four questions:
 
 - "Where am I right now?" (Localization)
 - "What does the surrounding environment look like?" (Mapping)
 - "What is that object, and where is it?" (Object Detection & Localization)
-- "How do I reach the destination safely?" (Navigation & Planning)
+- "How do I reach the destination?" (Navigation & Planning)
 
-Conventional deep learning asks, "Is there a cat in this image?" Spatial AI has to go further: "How many meters away is that cat, which way is it heading, and how should I move to avoid it?" Spatial context is what separates passive recognition from physical action.
+A typical image classification model finishes its job once it determines, "Is there a cat in this image?" Spatial AI has to go a step further and compute: "How many meters away is that cat, which way is it heading, and what path should I take to pass without colliding with it?"
 
-To answer those questions, Spatial AI brings together five core disciplines:
+Answering these questions requires technologies from several disciplines working together in a single pipeline. Computer vision extracts semantic and geometric information from camera images, while 3D vision estimates depth and processes point clouds (sets of 3D points). Simultaneous localization and mapping (SLAM) estimates the current pose while building a map of the surroundings. Deep learning learns patterns from data for recognition and prediction, and sensor fusion combines information from multiple sensors with different characteristics.
 
-- **Computer Vision**: extracting geometric and semantic information from camera images
-- **3D Vision**: estimating depth and processing 3D point clouds
-- **SLAM**: performing simultaneous localization and mapping in unknown environments
-- **Deep Learning**: recognizing objects, scenes, and motion patterns from data
-- **Sensor Fusion**: combining complementary measurements from multiple sensors
-
-Every one of these disciplines confronts the same fundamental obstacle: uncertainty. In *Probabilistic Robotics* (§1.1), Thrun, Burgard, and Fox (2005) trace that uncertainty to five distinct sources. First, the physical environment itself is inherently unpredictable. Second, every sensor measurement is bounded by finite resolution and noise. Third, motor torque variations and wheel slip mean that actual robot motion never matches commanded motion exactly. Fourth, abstracting a real robot and environment into equations inevitably introduces modeling error. Fifth, strict real-time deadlines often force algorithms to settle for approximate solutions rather than exact optima. Those five sources motivate every estimation algorithm in this guide, from Bayes filters to SLAM; they are treated in detail in Ch.3 §3.9–3.11 and Ch.14 §14.16.
+All of these techniques run into the same problem: uncertainty. In *Probabilistic Robotics* (§1.1), Thrun, Burgard, and Fox (2005) list five reasons robots cannot avoid it. First, the real environment is hard to predict and changes from moment to moment. Second, sensors are limited in range and resolution and always carry noise. Third, motors do not move exactly as commanded because of control noise and mechanical wear. Fourth, mathematical models of the robot and environment are always approximations of reality. Fifth, real-time constraints force algorithms to choose approximate solutions instead of exact optima. Probabilistic algorithms, from Bayes filters to modern SLAM, emerged specifically to handle this uncertainty directly (see Ch.3 §3.9–3.11, Ch.14 §14.16).
 
 > **Further reading**
-> - [Andrew Davison — From SLAM to Spatial AI (MIT Robotics)](https://www.youtube.com/watch?v=BRRtlR0C_CY) — Prof. Andrew Davison's talk laying out the vision for Spatial AI, useful for orienting yourself in the field.
-> - [FutureMapping paper (arXiv:1803.11288)](https://arxiv.org/abs/1803.11288) — A 2018 position paper examining how SLAM evolves into Spatial AI perception that unifies geometry and semantics, alongside the co-design of algorithms, processors, and sensors.
-> - [Cyrill Stachniss — SLAM Course (2013)](https://www.youtube.com/playlist?list=PLgnQpQtFTOGQrZ4O5QzbIHgl3b1JHimN_) — Prof. Cyrill Stachniss's graduate SLAM lectures from his Freiburg years, covering EKF-SLAM, FastSLAM, and graph SLAM—a structured introduction to the foundations behind Spatial AI.
+> - [Andrew Davison — From SLAM to Spatial AI (MIT Robotics)](https://www.youtube.com/watch?v=BRRtlR0C_CY) — Prof. Andrew Davison's MIT Robotics seminar talk explaining how SLAM is expanding toward Spatial AI.
+> - [FutureMapping paper (arXiv:1803.11288)](https://arxiv.org/abs/1803.11288) — Davison's 2018 position paper arguing that SLAM will evolve into Spatial AI perception combining geometry and semantics, examining both its computational structure and the co-design of algorithms, processors, and sensors.
+> - [Cyrill Stachniss — SLAM Course (2013)](https://www.youtube.com/playlist?list=PLgnQpQtFTOGQrZ4O5QzbIHgl3b1JHimN_) — Prof. Cyrill Stachniss's graduate-level SLAM lectures from the University of Freiburg, systematically covering EKF-SLAM, FastSLAM, and graph SLAM.
 
-## 1.2 Why It Matters
+## 1.2 Application Domains
 
-Which techniques deserve the deepest focus depends heavily on the target application. Autonomous driving leans on LiDAR and multi-sensor fusion, whereas AR/VR headsets rely on compact visual-inertial tracking. Surveying the broader application landscape makes it easier to choose a study path matched to your goals:
+The core questions Spatial AI asks are the same, but the sensors and algorithms that matter most vary widely with the robot's operating environment and mission. An autonomous vehicle driving in a city centers on long-range LiDAR and multi-sensor fusion. By contrast, an indoor service robot or an AR device relies more heavily on low-power cameras and visual-inertial odometry (VIO). The table below lists the central problems for each major application domain.
 
 | Field | Example applications |
 | --- | --- |
-| **Autonomous driving** | Vehicle localization, obstacle detection, path planning |
-| **Service robots** | Indoor navigation, object manipulation, human collaboration |
-| **Drones** | Autonomous flight, 3D map generation, inspection/delivery |
-| **AR/VR** | Spatial tracking, virtual object placement, hand tracking |
-| **Industrial automation** | Logistics robots, quality inspection, assembly automation |
+| Autonomous driving | Vehicle localization, obstacle detection, path planning |
+| Service robots | Indoor navigation, object manipulation, human collaboration |
+| Drones | Autonomous flight, 3D map generation, inspection/delivery |
+| AR/VR | Spatial tracking, virtual object placement, hand tracking |
+| Industrial automation | Logistics robots, quality inspection, assembly automation |
 
-Across all of these domains, however, putting algorithms onto physical hardware introduces challenges that rarely appear in pure software or benchmark datasets.
+Because required precision and compute resources differ from one domain to another, even the same technique has to be redesigned to fit field conditions.
 
 ## 1.3 Why Robotics Is Hard
 
-Newcomers often wonder whether rapid advances in AI will soon solve every problem in robotics. In reality, stronger AI models address only part of the stack—many of the field's hardest bottlenecks live at the interface with the physical world:
+"With large-scale AI models advancing this fast, won't robotics problems all be solved before long?" That question comes up often in the field. Even as AI performance improves, robotics remains hard because robots move in the **physical world** outside the screen.
 
-- A bug that causes a collision can damage hardware or injure someone; unlike a software deployment, physical impact cannot be rolled back.
-- A single physical experiment often requires editing code, uploading it, resetting the environment, verifying safety interlocks, running the trial, and inspecting the hardware—a cycle that takes minutes or hours rather than seconds.
-- Real sensor streams contain lens flare, motion blur, drift, and dropped frames, so clean benchmark performance rarely predicts field behavior.
-- Safety-critical loops such as obstacle avoidance must hit strict latency deadlines in addition to accuracy targets.
-- Even a rare edge case can trigger a collision or safety incident.
-- Simulators only approximate friction, inertia, and sensor noise, and accumulated modeling error can cause a physical robot to behave very differently from simulation.
+- **Irreversible physical consequences**: A minor bug in code that leads to a physical collision can destroy expensive hardware or injure someone. A broken sensor or an injured person cannot be undone with `Ctrl+Z`.
+- **Slow experiment cycles**: A single experiment takes minutes to tens of minutes, because you have to update and upload the code, reset the workspace, ensure safety, run the trial, and visually inspect the outcome.
+- **Harsh real-world data**: Real sensor streams are constantly degraded by backlighting, motion blur, drift, and dropped frames. Models that run cleanly on curated datasets frequently fail right away in the field.
+- **Uncompromising real-time constraints**: Functions that must react immediately, such as obstacle avoidance, must be accurate and guaranteed to produce an answer within a fixed time budget.
+- **Long-tail edge cases**: Even a rare edge case that occurs once in ten thousand trials leads straight to a collision or safety incident in the physical world.
+- **The sim-to-real gap**: Friction coefficients, inertia, and sensor noise in a simulator are only approximations of reality. As small errors accumulate, a physical robot moves along a trajectory completely different from what was seen in simulation.
 
 The contrast between conventional software engineering and robotics becomes clear side by side:
 
 | General software | Robotics |
 |---|---|
 | Bug → log → fix → redeploy | Bug → crash → damage → repair → retry |
-| Iteration in seconds | Iteration in minutes to hours |
+| Iteration in seconds | Iteration in minutes to tens of minutes |
 | Structured inputs | Sensor data riddled with noise |
 | 99% accuracy is excellent | 99.9999% may not be enough |
 | Response lag → inconvenience | Response lag → accident |
 | Same input → same output | Same code, different results depending on environment |
 
-Better AI models improve capabilities like visual recognition and natural-language command parsing, yet the challenges in the right column—slow physical iteration, noisy sensors, hard real-time deadlines, and collision risk—stem from interacting with physical reality. Scaling up model size alone cannot eliminate them, and training a single model does not produce a complete, reliable robotic system.
+Granted, as AI models advance, object recognition accuracy improves and understanding of natural-language commands broadens. However, scaling up model size does not remove the constraints in the table's right column: slow experiment speed, sensor noise, real-time latency, and hardware damage risk. Ultimately, even a learned model only works in the field when integrated tightly with hardware design, sensor calibration, real-time software, and safety mechanisms.
 
 ### What Roboticists Do in the AI Era
 
-When AI tools can generate code, summarize papers, and draft experiment plans, where does a roboticist's core value lie? Four responsibilities remain squarely human:
+In an era when AI writes code, summarizes papers, and even suggests experiment ideas, the roboticist's role becomes sharper rather than smaller. Even if tools generate the code, overall system responsibility and design judgment still belong to a human.
 
-- **Problem definition**: AI can help solve a clearly specified task, but it cannot decide which problem is worth solving. Selecting an appropriate sensor suite for an environment, specifying required accuracy, and weighing engineering trade-offs all demand domain judgment. (*The general framework for problem definition is covered in [Research Notes Ch.1](../../research-notes/guide.html#chapter-1) and [Research Notes Ch.2](../../research-notes/guide.html#chapter-2) (Korean only).*)
-- **System integration**: Perception modules, control loops, middleware, and hardware have to function as one coherent system. AI can draft individual components, but designing interfaces, timing budgets, and fault handling across modules falls on the engineer.
-- **Interface with the physical world**: A loose connector, dust on a lens, or an overheating actuator is hard to diagnose from logs or a remote terminal alone. Someone still has to inspect the physical robot and its environment firsthand.
-- **Judging reliability**: When an AI tool reports "99% accuracy," the engineer must verify what was counted, against what denominator, and what failures lurk in the remaining 1%. The same 99% carries vastly different stakes when a failure can injure someone versus when it merely triggers a retry—the real criterion is the cost of failure and how often the system faces it, not the industry label.
+- **Problem definition**: AI excels at quickly solving a problem that has already been specified. However, deciding which problem needs solving in the first place, which sensor suite fits the environment, and what accuracy-versus-cost trade-off is acceptable for the application falls to someone who knows the field. (*The general framework for problem definition is covered in [Research Notes Ch.1](../../research-notes/guide.html#chapter-1) and [Research Notes Ch.2](../../research-notes/guide.html#chapter-2) (Korean only).*)
+- **System integration**: Tying perception modules, control modules, the communication stack, and physical hardware together so they run as one coherent system. The engineer still has to design the interfaces between modules, time synchronization, and exception handling directly.
+- **On-site inspection**: Whether a cable has come slightly loose, dust has settled on a camera lens, or a motor is overheating is hard to tell from a remote terminal screen alone. Someone still has to stand in front of the robot and inspect the hardware directly by sight and touch.
+- **Judging reliability**: Even when a model reports "99% accuracy," the engineer must examine what denominator that number was computed against and what kinds of failures make up the remaining 1%. For a task where a single failure can cause human injury, 99% is nowhere near enough; for a task where the robot can simply retry in place after a failure, it may be sufficient. Ultimately, weighing the frequency and cost of failure to decide whether to deploy the system is a human decision.
 
-AI accelerates coding and literature review, but it cannot shoulder these four responsibilities for you.
+## 1.4 Learning Sequence
 
-## 1.4 How to Use This Document
-
-Treat this guide as a working **reference** rather than a cover-to-cover textbook:
-
-1. **On a first pass**: skim the table of contents to grasp how the topics connect.
-2. **When starting a research topic**: read the relevant sections in depth and work through the further reading.
-3. **When stuck**: consult the glossary and troubleshooting notes in the appendix.
-
-If you are building foundations from scratch, the sequence below offers a natural order of study:
+The most common mistake when studying Spatial AI is jumping straight into the latest deep learning or vision-language-action (VLA) papers. If you run a modern pipeline without the fundamentals, you will not be able to tell whether an algorithm fails on a given scene because of an assumption in the math or a physical limit of the sensor. Build from the ground up in this order instead:
 
 ```
 Mathematical foundations → Sensors → Computer vision basics → SLAM → Deep learning → VFM/VLA → Lab direction
 ```
 
-Mathematics unlocks the equations inside a SLAM paper, while understanding sensor behavior explains why an algorithm breaks down under specific physical conditions. Building those foundations early prevents gaps that otherwise compound in later chapters.
+Understanding the equations in a SLAM paper requires mathematical foundations in linear algebra, probability, and optimization, and tracing why an algorithm fails in the field requires knowing sensor characteristics. This sequence follows that causal order.
 
 ### Staged Learning Path
 
-The roadmap below translates that progression into three concrete stages. Adjust the pace to match your background, though skipping stages tends to leave gaps later on.
+Adjust the pace to match your background, though it is much faster in the long run not to skip earlier stages altogether.
 
 **Entry stage — learning the tools**
 
-At this stage, the goal is to grow comfortable with the core engineering tools used in robotics research so you can read existing code, run experiments, and interpret outputs.
+First learn the basic tools used in research and development so you can read existing code, run it, and interpret its outputs on your own.
 
-**What to learn**:
-1. **Reading C++ code** — Core lab software (SLAM pipelines, ROS packages) is written in C++. You do not need to write complex C++ from scratch right away, but you must be able to read and modify existing codebases.
-2. **Python basics** — The standard language for deep learning training scripts, data preprocessing, and visualization, and one that pairs well with AI coding assistants.
-3. **Linear algebra and probability/statistics refresh** — Reconnecting undergraduate math to robotics applications (covered in Ch.3).
-4. **ROS2 basics** — Topics, services, actions, and launch files for the robot middleware used in the lab.
-5. **Git usage** — Branching, merging, and rebasing for everyday collaborative code management.
+1. **Reading C++ code** — Even if you cannot write it fluently from scratch at first, being able to follow code structure and edit the necessary parts is enough.
+2. **Python basics** — Used mainly for deep learning training scripts, data preprocessing, and visualization, and the easiest language for collaborating with AI agents.
+3. **Linear algebra and probability/statistics refresh** — Reorganize undergraduate concepts around robot coordinate transformations and state estimation problems (see Ch.3).
+4. **ROS2 basics** — Learn topics, services, actions, and launch file structure, which form the core of the standard robot framework used in labs.
+5. **Git usage** — Most lab codebases are managed with Git, so learn the `branch`, `merge`, and `rebase` workflow.
 
-**Practice exercises**:
-- Build an image-processing pipeline in OpenCV (read → filter → feature extraction → visualization)
-- Write a minimal ROS2 publisher/subscriber node pair
-- Calibrate a physical or recorded camera using a chessboard pattern
+For these tools to stick, you need hands-on practice running code. At the entry stage, build familiarity with the three exercises below:
+- Build an image processing pipeline in OpenCV (read → filter → feature extraction → visualization)
+- Write a simple ROS2 node (publisher/subscriber)
+- Calibrate a camera using a chessboard pattern
 
 **Intermediate stage — practicing the core techniques**
 
-Once the tooling feels familiar, move on to running core Spatial AI algorithms yourself, analyzing failure modes, and reading primary research papers.
+Once the basic tools feel familiar, run core Spatial AI algorithms yourself, analyze what drives performance, and read papers alongside your experiments.
 
-**What to learn**:
-1. **Deep learning basics (PyTorch)** — Tensors, automatic differentiation, training loops, and model architecture; PyTorch is the dominant framework in robotics research.
-2. **Object Detection (YOLO family)** — Bounding boxes, non-maximum suppression (NMS), mean average precision (mAP), and standard detection pipelines.
-3. **Understanding Visual SLAM (ORB-SLAM3)** — Running a classic feature-based SLAM system and tracing how its modules interact in code.
-4. **Point cloud processing (Open3D)** — Filtering, registration, and visualization for 3D geometric data.
-5. **Understanding and using VFMs (DINOv2, SAM)** — Seeing how vision foundation models reshape classical perception pipelines.
+1. **Deep learning basics (PyTorch)** — Because most research code is released in PyTorch, you should be able to work with tensor operations, automatic differentiation, training loops, and model composition.
+2. **Object Detection (YOLO family)** — Start with bounding boxes. Then learn standard concepts such as non-maximum suppression (NMS), which keeps one box among overlapping candidates, and mean average precision (mAP), which averages AP across classes.
+3. **Understanding Visual SLAM (ORB-SLAM3)** — Run a representative feature-based SLAM system yourself and trace its internal code flow.
+4. **Point cloud processing (Open3D)** — Practice filtering, registration, and visualization to build a feel for handling 3D point data.
+5. **Understanding and using Vision Foundation Models (VFMs: DINOv2, SAM)** — Examine how large-scale pretrained models change hand-crafted feature methods and classical perception pipelines.
 
-**Practice exercises**:
-- Run benchmark evaluations on the KITTI dataset
-- Fine-tune YOLOv8 on a custom dataset
-- Run ORB-SLAM3 and inspect the estimated trajectory
+To connect theory and open-source code to real data, try the following benchmarks and evaluation tasks:
+- Run benchmark experiments on the KITTI dataset
+- Fine-tune YOLOv8 on a dataset you collected yourself
+- Run ORB-SLAM3 and analyze the trajectory
 - Evaluate SLAM accuracy on the TUM RGB-D dataset
 
 **Advanced stage — first steps as a researcher**
 
-At the advanced stage, you practice the full research loop: reading papers critically, formulating hypotheses, running controlled experiments, and writing up results.
+Once you can work with the core techniques, move beyond running someone else's code and go through the full research cycle yourself: reading papers, forming hypotheses, running experiments, and writing up results.
 
-**What to learn**:
-1. **Reading and implementing papers** — Aiming for at least 1–2 papers per week, inspecting code line by line for foundational works.
-2. **Experimenting with new ideas** — Identifying concrete failure modes in existing methods and testing targeted improvements.
-3. **Benchmark evaluation** — Following standardized evaluation protocols so comparisons remain fair and reproducible.
+1. **Reading and implementing papers** — Read at least 1–2 papers per week consistently, and for key papers download the public code to inspect the internal implementation.
+2. **Experimenting with new ideas** — Observe where existing methods break down, formulate a hypothesis about the cause, and design experiments to improve them.
+3. **Benchmark evaluation** — Learn the standard evaluation protocols and metrics accepted in the field so performance comparisons are fair.
 
-**Practice exercises**:
-- Reproduce and analyze the open-source implementation of a recent paper
-- Implement a small improvement of your own and compare it quantitatively against baselines
-- Draft a short paper targeting a conference workshop submission
+At the advanced stage, focus on building reproducibility and validation skills that hold up outside your own lab:
+- Analyze a recent paper's code and reproduce its results
+- Test your own idea experimentally and compare it quantitatively
+- Write a paper aiming for a conference workshop submission
 
 > **Further reading**
-> - [Missing Semester of Your CS Education (MIT)](https://missing.csail.mit.edu/) — An MIT course covering the practical tools research relies on: Git, the shell, debugging, and workflows.
-> - [ROS2 official tutorials](https://docs.ros.org/en/humble/Tutorials.html) — Official hands-on tutorials built around ROS2 Humble.
-> - [Andrej Karpathy — Neural Networks: Zero to Hero](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ) — A hands-on series that builds deep learning concepts from scratch in code.
+> - [Missing Semester of Your CS Education (MIT)](https://missing.csail.mit.edu/) — An MIT course teaching practical tools used directly in research, such as Git, the shell, and debugging.
+> - [ROS2 official tutorials](https://docs.ros.org/en/jazzy/Tutorials.html) — Official learning material based on ROS2 Jazzy LTS.
+> - [Andrej Karpathy — Neural Networks: Zero to Hero](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ) — A lecture series that teaches neural networks by implementing them from scratch.
 
 ## 1.5 Prerequisite Checklist
 
-Before starting research, review the checklist below. Rather than merely ticking boxes, make sure you understand *why* each item matters in day-to-day robotics work.
+Check your readiness before starting research or a project, though you do not need every item mastered from the outset. Items are split into **Required** skills needed immediately to read lab code and run it on a server, and **Recommended** foundations you can build alongside later chapters.
 
 **Required**:
-- [ ] **Ability to read C++**
-  - Core lab systems (SLAM, real-time control, ROS packages) rely on C++. Modifying open-source projects like ORB-SLAM3 or LOAM requires reading C++ fluently.
-- [ ] **Basic Linux commands (cd, ls, cp, mv, grep)**
-  - Nearly all lab workstations and GPU servers run Ubuntu, so working comfortably in a terminal over SSH is essential.
-- [ ] **Basic Git usage (clone, commit, push, pull)**
-  - Managing experiments, pulling paper repositories, and sharing lab code all run through Git—cloning and running open-source repositories is daily routine.
+- [ ] Ability to read C++
+  - Much of a lab's core software (SLAM, real-time control, ROS packages) is written in C++. Modifying open-source projects like ORB-SLAM3 or LOAM for your own setup requires reading C++ code and understanding its structure.
+- [ ] Basic Linux commands (cd, ls, cp, mv, grep)
+  - Most lab development environments and GPU servers run on Ubuntu. Connecting to a remote server over SSH to run experiments and search through logs requires comfort in the terminal.
+- [ ] Basic Git usage (clone, commit, push, pull)
+  - Experiment version control, downloading paper codebases, and sharing code with teammates all happen through Git. Using `clone` to pull and run a GitHub repository is part of daily work.
 
 **Recommended**:
-- [ ] **Python basics (functions, classes, modules)**
-  - Used across training scripts, preprocessing, and visualization. Even as AI assistants write more boilerplate, you still need to read, audit, and debug Python code.
-- [ ] **Basic NumPy usage**
-  - Matrix operations, broadcasting, and array indexing underpin sensor data processing and coordinate transformations.
-- [ ] **Linear algebra basics (matrix operations, eigenvalues)**
-  - 3D transformations, camera projection models, and optimization all rest on linear algebra. Understanding what an equation represents geometrically (developed further in Ch.3) makes papers far easier to follow.
-- [ ] **Probability/statistics basics (normal distribution, Bayes' theorem)**
-  - Sensor noise modeling, state estimation, and filtering are grounded in probability—it gives you the language to quantify how much to trust a noisy reading.
-- [ ] **Calculus basics (partial derivatives, chain rule)**
-  - Gradient descent, Jacobians, and nonlinear optimization all depend on multivariable calculus; both neural-network backpropagation and bundle adjustment in SLAM come down to differentiation.
+- [ ] Python basics (functions, classes, modules)
+  - Because AI agents generate Python code well, typing everything from scratch is becoming less common, yet you still need to read the logic of generated code and spot mistakes.
+- [ ] Basic NumPy usage
+  - Matrix operations, broadcasting, and indexing come up constantly whenever you preprocess sensor data and transform coordinates.
+- [ ] Linear algebra basics (matrix operations, eigenvalues)
+  - 3D coordinate transformations, camera projection models, and nonlinear optimization are all written in the language of linear algebra. To grasp what an equation means, you need to understand how matrices transform space geometrically (see Ch.3).
+- [ ] Probability/statistics basics (normal distribution, Bayes' theorem)
+  - Sensor noise modeling, state estimation, and filtering are all framed in probability. Expressing "how much should I trust the sensor measurement that just arrived?" in equations requires probabilistic concepts.
+- [ ] Calculus basics (partial derivatives, chain rule)
+  - Gradient descent, Jacobians (matrices of partial derivatives), and optimization algorithms rely on differentiation. Both backpropagation in deep learning and bundle adjustment in SLAM compute solutions through derivatives.
 
 > **Further reading**
-> - [3Blue1Brown — Essence of Linear Algebra](https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab) — Visualizes the geometric intuition behind linear algebra before you dive into formal equations.
-> - [3Blue1Brown — Essence of Calculus](https://www.youtube.com/playlist?list=PLZHQObOWTQDMsr9K-rj53DwVRMYO3t5Yr) — Builds visual intuition for calculus, especially why the chain rule and partial derivatives work as they do.
-> - [Python for Data Analysis (Wes McKinney)](https://wesmckinney.com/book/) — The standard reference for NumPy, Pandas, and data-wrangling workflows, with a free online edition.
+> - [3Blue1Brown — Essence of Linear Algebra](https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab) — Videos that visualize linear algebra geometrically, helpful for building spatial intuition before working through equations.
+> - [3Blue1Brown — Essence of Calculus](https://www.youtube.com/playlist?list=PLZHQObOWTQDMsr9K-rj53DwVRMYO3t5Yr) — Videos that explain core calculus concepts visually, showing intuitively where the chain rule and partial derivatives are used.
+> - [Python for Data Analysis (Wes McKinney)](https://wesmckinney.com/book/) — A book covering data analysis tools such as NumPy and Pandas, available to read free online.
 
 > **Technical Timeline: the Spatial AI field as a whole**
-> - **~2005**: Classical robotics — mathematical model-based methods, Kalman filters, and EKF-SLAM; hand-crafted features and geometric formulations dominated.
-> - **2007~2015**: The rise of real-time Visual SLAM — MonoSLAM (2007), PTAM (2007), and ORB-SLAM (2015) proved that real-time localization and mapping could run with a camera alone.
-> - **2012~2018**: The deep learning revolution — starting with AlexNet (2012), recognition accuracy surged through ResNet (2015), Faster R-CNN (2015), and their successors, bringing learned components into Spatial AI.
-> - **2020~2023**: The foundation model era — CLIP (2021), SAM (2023), and DINOv2 (2023) shifted perception away from per-environment data collection, labeling, and retraining toward broad zero-shot generalization.
-> - **2024~**: End-to-end systems and embodied AI — VLA models, world models, and 3D Gaussian Splatting + SLAM blur the boundaries between perception, planning, and control, while deployed systems weigh end-to-end vs. modular architectures against safety, latency, and verification needs.
-> - **Recent direction**: Active research focuses on open-vocabulary SLAM, VFM-driven scene understanding, and hybrid systems that pair classical geometry with learned priors.
-
-With the broader landscape mapped out, the next step is to examine the physical hardware that anchors every Spatial AI system to the world: sensors (Ch.2), followed by the mathematical toolkit used to turn raw sensor streams into state estimates (Ch.3).
+> - **~2005**: Classical robotics — Kalman filters and EKF-SLAM built on precise mathematical models dominated. It was a geometry-centered era in which features were also hand-crafted.
+> - **2007–2015**: The rise of real-time Visual SLAM — MonoSLAM (2007), PTAM (2007), and ORB-SLAM (2015) appeared in succession, making real-time localization and mapping possible with a single camera.
+> - **2012–2018**: The spread of deep learning — AlexNet (2012), ResNet (CVPR 2016), and Faster R-CNN (2015) sharply raised visual recognition performance, and learned modules began entering Spatial AI pipelines.
+> - **2020–2023**: The foundation model era — Large-scale pretrained models such as CLIP (2021), SAM (2023), and DINOv2 (arXiv 2023, TMLR 2024) emerged. As a result, many tasks that previously required collecting data, labeling, and training a new model for each environment can now be handled zero-shot, without additional training.
+> - **2024–**: End-to-end systems and embodied AI — VLA models and world models actively seek to unify perception, planning, and control in a single model, while work combining 3D Gaussian Splatting with SLAM representations is growing rapidly. In deployed robotic systems, however, teams still carefully compare end-to-end and modular architectures in terms of safety, latency, and verifiability.
+> - **Recent direction**: Ongoing work applies foundation models to robot perception, including open-vocabulary SLAM for finding objects outside predefined vocabularies and VFM-based scene understanding. Hybrid systems that combine classical geometry with learned modules are also advancing in parallel.
 
 > **Interactive materials**: Interactive exercises for the key concepts in this document are available [here](https://alexjunholee.github.io/robotics-practice/).
+
+---
+
+Before moving into theory and equations, start with a robot's first point of contact with the physical world: its sensors. Knowing how cameras, LiDAR, inertial measurement units (IMUs), and GNSS turn their surroundings into data, and where each introduces error, is essential for understanding the design intent behind the mathematical tools and algorithms that follow.

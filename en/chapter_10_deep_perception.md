@@ -1,30 +1,25 @@
 # Ch.10 — Deep Learning for Perception
 
-Classical computer vision (Ch.9) builds explicit image-processing pipelines and geometric estimators from first principles, ending at the boundary where neural networks began replacing hand-crafted local features. Deep perception crosses that boundary completely: instead of designing filters and descriptors by hand, models learn hierarchical visual representations directly from data to predict an object's category, bounding box, pixel mask, or depth across an entire scene.
+While geometric computer vision (Ch.9) pinpoints image edges and the coordinates of 3D points, deep-learning-based perception reads what those points represent. Trained to learn visual representations directly from data, neural networks identify an object's category (classification), locate it with a bounding box (object detection), and separate boundaries down to individual pixels (segmentation). For a robot to pick a target part from a cluttered workbench or steer around pedestrians, this semantic understanding must work together with geometric measurements.
 
 ---
 
 ## 10.1 Choosing a Framework
 
-Before training or fine-tuning a perception model, you have to choose a deep-learning framework. That choice determines which research repositories and pretrained checkpoints you can run out of the box, and mastering model definition, training, and debugging in one ecosystem makes it far easier to read and compare other codebases.
+To run and tune perception models directly, you first need to get comfortable with one deep-learning framework. Your primary framework determines how easily you can pull in public research code and pretrained models from papers. Once you work through the full cycle of model definition, training, inference, and debugging in one framework, you can quickly read and follow codebases written in others.
 
 ### 10.1.1 PyTorch (Recommended)
 
-**PyTorch** is the practical default for robotics perception research because it pairs a clean Pythonic workflow with the largest open-source model ecosystem:
+**PyTorch** is the recommended starting point for robotics and computer vision research. Because it follows a dynamic computation graph (eager execution) that runs line by line in code order, intermediate tensor shapes and values are easy to inspect directly with a standard Python debugger. Ecosystems such as `torchvision` and `timm` let you load vetted pretrained models in a few lines. Most recent papers also release their public implementations in PyTorch, making it straightforward to adapt and modify research code for experiments.
 
-- **Dynamic computation graph (eager execution)**: control flow executes line by line like standard Python, making shapes and gradients straightforward to inspect.
-- **Easy debugging**: standard Python debuggers and print checks work directly inside `forward()`.
-- **Research ecosystem**: most newly released perception papers publish official PyTorch code, making it easy to reproduce and adapt recent work. (Reported conference usage shares vary with how repositories are sampled, so avoid citing fixed percentages without a documented census.)
-- **Pretrained model hubs**: libraries such as `torchvision` and `timm` provide ready-to-use backbones.
-
-To install a CUDA 12.1 build of PyTorch along with its vision and audio companions, run:
+For a CUDA 12.1 environment, the installation command is:
 
 ```bash
 # CUDA 12.1 build
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
 ```
 
-In PyTorch, images are typically represented as 4D tensors in `(batch, channel, height, width)` order and moved explicitly onto a GPU when available:
+The basic pattern for creating a tensor, checking for GPU availability, and moving it to the device is as follows:
 
 ```python
 import torch
@@ -39,41 +34,37 @@ x = x.to(device)
 ```
 
 > **Further reading**
-> - [PyTorch Official Tutorials](https://pytorch.org/tutorials/) — Structured guide progressing from tensor basics to custom training loops.
+> - [PyTorch Official Tutorials](https://docs.pytorch.org/tutorials/) — Covers topics from the basics to advanced workflows.
 > - [d2l.ai (Dive into Deep Learning)](https://d2l.ai/) — Interactive textbook pairing mathematical derivations with runnable PyTorch code.
-> - [Andrej Karpathy — Neural Networks: Zero to Hero](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ) — Hands-on lecture series building neural networks from scratch.
-> - [Jaejun Yoo's Playground](http://jaejunyoo.blogspot.com/search/label/kr) — Korean-language blog with clear explanations of generative models such as GANs and VAEs.
+> - [Andrej Karpathy — Neural Networks: Zero to Hero](https://www.youtube.com/playlist?list=PLAqhIrjkxbuWI23v9cThsA9GvCAUhRvKZ) — Former Tesla AI Director explains neural networks from scratch.
+> - [Jaejun Yoo's Playground](https://jaejunyoo.blogspot.com/search/label/kr) — Korean-language blog explaining generative models such as GANs and VAEs.
 
 ### 10.1.2 TensorFlow / JAX
 
-While PyTorch is the primary tool to learn first for perception research, two sibling frameworks play distinct roles in robotics:
-
-- **TensorFlow**: mature production deployment tooling, especially **TF Lite** for running models on edge hardware such as NVIDIA Jetson or Raspberry Pi boards.
-- **JAX**: functional, XLA-compiled array computing designed for high-throughput research, widely used in Google DeepMind-style codebases.
-
-Even if your day-to-day experiments run in PyTorch, understanding where TFLite and JAX fit will save time when deploying onto embedded controllers or reading simulation-heavy research code.
+In both industry and research, you will also encounter **TensorFlow** and **JAX** alongside PyTorch. TensorFlow provides mature production-server deployment tooling and excels at running lightweight models on mobile devices and small edge boards such as a Raspberry Pi. Its edge runtime is TF Lite, renamed **LiteRT** in September 2024. By contrast, JAX is a high-performance numerical computing library built around functional programming that combines automatic differentiation with XLA compilation. It is used mainly for research and appears widely in public Google DeepMind codebases. You do not need to master all three from the start. Use PyTorch as your primary tool, and learn enough to recognize each framework's role when it shows up in a project or paper.
 
 > **Further reading**
-> - [TensorFlow Official Guide](https://www.tensorflow.org/guide) — Documentation covering training pipelines and TFLite conversion.
-> - [JAX Official Docs](https://jax.readthedocs.io/) — Reference for functional automatic differentiation and JIT compilation.
+> - [TensorFlow Official Guide](https://www.tensorflow.org/guide) — Covers workflows through TFLite conversion.
+> - [JAX Official Docs](https://docs.jax.dev/en/latest/) — Functional deep-learning framework.
 
 ---
 
 ## 10.2 Deep Learning Fundamentals
 
-Modern visual perception architectures rest on two core building blocks: **Convolutional Neural Networks (CNNs)**, which explain classic backbones like ResNet, and **Transformers**, which power newer architectures such as ViT and DETR.
+Complex detection and segmentation models ultimately rely on two core architectural blocks. One is the **convolution** structure of **Convolutional Neural Networks (CNNs)**, used in models like ResNet to extract local patterns hierarchically. The other is the **attention** structure of **Transformers**, used in ViT and DETR to connect context across the entire image at once.
 
 ### 10.2.1 Convolutional Neural Network (CNN)
 
-A **CNN** extracts hierarchical spatial features by sliding learned filters across an image. Rather than relying on fixed hand-crafted filters like the Sobel operator or ORB descriptors in Ch.9, a CNN optimizes its filters end to end alongside the rest of the network—learning edges and textures in early layers and object parts in deeper ones.
+Hand-crafted methods such as SIFT or ORB in Ch.9 locate corners and edges using fixed filters designed from mathematical intuition. By contrast, a **CNN** slides small filters (kernels) across the image grid to extract spatial features. Instead of being set manually, the filter weights are learned from data as the network optimizes its training objective. As a result, shallow layers capture simple edges and color contrasts, while deeper layers combine them into higher-level parts such as wheels or handles, forming a hierarchical representation.
 
-Four operations form the backbone of standard CNN architectures:
-- **Convolution layer**: extracts local spatial features using learnable kernels
-- **Pooling layer**: downsamples spatial resolution (`Max` or `Average` pooling)
-- **Activation function**: introduces nonlinearity (`ReLU`, `GELU`)
-- **Batch normalization**: normalizes intermediate activations to stabilize training
+In a typical CNN, four components work together in a block:
 
-The `ConvBlock` below illustrates the standard convolution–normalization–activation pattern:
+- **Convolution layer**: extracts spatial features from local regions using learnable filters.
+- **Batch normalization**: normalizes each layer's output distribution, reducing exploding or vanishing gradients during training and stabilizing convergence.
+- **Activation**: applies a nonlinear function such as ReLU or GELU so that stacked layers do not collapse into a simple linear transformation.
+- **Pooling layer**: reduces the spatial resolution of feature maps via Max or Average operations, lowering computation and providing tolerance to small spatial shifts.
+
+In PyTorch, a basic convolution block typically consists of three operations: `Conv2d → BatchNorm2d → ReLU`.
 
 ```python
 # Simple CNN block
@@ -88,7 +79,7 @@ class ConvBlock(nn.Module):
         return self.relu(self.bn(self.conv(x)))
 ```
 
-From a linear-algebra viewpoint, each spatial step of a convolution computes the inner product between a filter kernel and a local image patch—putting matrix multiplication directly to work. Setting `kernel_size=3, padding=1` keeps the output height and width identical to the input, which is why this configuration recurs across convolutional backbones.
+From a linear-algebra perspective, convolution repeatedly computes the inner product between filter weights and an image patch at each spatial location. With `stride=1`, setting `kernel_size=3` and `padding=1` adds a one-pixel border of zero padding around the edges so the output feature map keeps the same height and width as the input. This combination appears routinely in CNN code whenever you want to increase channel depth while preserving spatial resolution.
 
 > **Further reading**
 > - [Stanford CS231n — Convolutional Neural Networks for Visual Recognition](https://www.youtube.com/playlist?list=PLoROMvodv4rMFqRtEuo6SGjY4XbRIVRd4) — Classic lecture series covering CNN foundations and visual recognition.
@@ -97,15 +88,13 @@ From a linear-algebra viewpoint, each spatial step of a convolution computes the
 
 ### 10.2.2 Attention & Transformer
 
-Whereas a convolutional layer aggregates only a local neighborhood—needing many stacked layers to build a global receptive field—**self-attention** computes pairwise interactions across all positions in a sequence within a single layer:
+A single convolutional layer inspects only a narrow local neighborhood, such as a 3×3 patch. Connecting distant regions like the left and right edges of an image therefore requires stacking many layers to widen the **receptive field**. The receptive field is the input region that influences a single output pixel. By contrast, a Transformer's **self-attention** compares every pair of positions in the input sequence directly within a single layer, capturing long-range context at once.
 
 ```
 Attention(Q, K, V) = softmax(QK^T / √d_k) V
 ```
 
-Since 2020, vision systems have increasingly adopted pure Transformers as well as CNN–Transformer hybrids for classification, detection, and segmentation.
-
-The **Vision Transformer (ViT)** adapts the Transformer directly to images by splitting an image into fixed-size patches (such as 16×16 pixels), projecting each patch into a token embedding, and feeding the resulting sequence into a standard Transformer encoder. Under large-scale pretraining, the original ViT paper outperformed its comparison CNN baselines on image classification, establishing Transformer backbones as a mainstay across modern vision tasks.
+In this equation, the dot product of Query (`Q`) and Key (`K`) computes relevance scores for every pair of positions, scaling by `√d_k` stabilizes magnitudes, and `softmax` normalizes the weights before taking a weighted sum of Value (`V`). To apply this mechanism directly to images, the **Vision Transformer (ViT)** splits an image into fixed-size square patches such as 16×16. It then flattens each patch into a token analogous to a word in NLP and feeds the sequence into a Transformer encoder. The original ViT paper showed that with large-scale pretraining, a pure Transformer can match or surpass CNNs in classification accuracy. Since 2020, both pure Transformers and CNN–Transformer hybrids have become standard across classification, detection, and segmentation.
 
 > **Further reading**
 > - [Vaswani et al., "Attention Is All You Need" (2017)](https://arxiv.org/abs/1706.03762) — The original Transformer paper.
@@ -117,20 +106,20 @@ The **Vision Transformer (ViT)** adapts the Transformer directly to images by sp
 
 ## 10.3 Image Classification
 
-**Image classification** predicts what category an image depicts. Even when a robot ultimately needs bounding boxes or pixel masks, classification remains foundational because detection and segmentation networks embed classifiers inside their heads—and pretrained classification backbones such as ResNet or ViT serve as general feature extractors for downstream tasks.
+In practice, a robot rarely stops at a single image-level label such as "this image shows a mug." Even so, **image classification** serves as the starting point for downstream vision tasks. Object detectors and pixel segmentation networks embed classifiers inside their prediction heads. More importantly, a **backbone** (feature extractor) pretrained on a large-scale classification dataset such as ImageNet forms the structural base for most vision models.
 
 Four model families capture the main architectural trade-offs in classification backbones:
 
 | Model | Characteristics | Use |
 | --- | --- | --- |
-| ResNet | Residual connection, stable training | Backbone network |
-| EfficientNet | Compound scaling, efficient | Mobile, efficiency-focused |
-| ViT | Transformer-based | Large-scale data, high performance |
-| ConvNeXt | Modernized CNN | Competes with ViT |
+| ResNet | Stable training even in deep networks via residual connections | Backbone network |
+| EfficientNet | Compound scaling of depth, width, and resolution together | Mobile and compute-constrained environments |
+| ViT | Transformer-based | When pretraining on large-scale data |
+| ConvNeXt | Incorporates ViT design choices into a CNN | CNN backbone alternative to ViT |
 
-In particular, **ResNet** (2015) solved gradient degradation in very deep networks by adding each block's input directly to its output via a residual skip connection, a design pattern adopted across almost every subsequent vision architecture.
+Among these, the **residual connection** introduced by **ResNet** in 2015 became a standard building block of deep neural network design. By adding a block's input `x` directly to its output `F(x)` to produce `F(x) + x`, this shortcut keeps backpropagated gradients from vanishing and enables stable training across dozens or over a hundred layers. Most subsequent architectures, including Transformers, have adopted residual connections in their core blocks.
 
-To reuse an ImageNet-pretrained backbone as a fixed or fine-tunable feature extractor in PyTorch, strip its final linear classification head (`fc`) by replacing it with `nn.Identity()`:
+In practice, rather than training a perception model from random weights for a new robot task, teams rely on **transfer learning**. A model that has already learned visual patterns on a dataset such as ImageNet has its final classification layer removed so the preceding feature representation can be reused. Even when a new domain has only a few hundred to a few thousand labeled images, this provides a solid visual representation from the start.
 
 ```python
 import torchvision.models as models
@@ -143,11 +132,9 @@ model.fc = nn.Identity()  # remove the last FC
 features = model(x)  # (batch, 2048)
 ```
 
-This **transfer-learning** pattern supplies a rich visual representation from millions of labeled images, reducing how much task-specific data a robot needs when learning a new recognition problem.
-
 > **Further reading**
-> - [He et al., "Deep Residual Learning for Image Recognition" (2015)](https://arxiv.org/abs/1512.03385) — The original ResNet paper, foundational to modern vision architectures.
-> - [Papers With Code — Image Classification](https://paperswithcode.com/task/image-classification) — Starting point for public implementations and historical leaderboards; verify current numbers and protocols on each benchmark's official page and source paper.
+> - [He et al., "Deep Residual Learning for Image Recognition" (2015)](https://arxiv.org/abs/1512.03385) — The original ResNet paper.
+> - [Papers With Code — Image Classification (Internet Archive snapshot prior to 2025 shutdown)](https://web.archive.org/web/20241228230436/https://paperswithcode.com/task/image-classification) — Starting point for public implementations and historical leaderboards; verify current numbers and protocols on each benchmark's official page and source paper.
 > - [timm (PyTorch Image Models) library](https://github.com/huggingface/pytorch-image-models) — Unified interface for hundreds of pretrained vision backbones.
 > - [Stanford CS231n — Training Neural Networks](https://www.youtube.com/playlist?list=PLoROMvodv4rMFqRtEuo6SGjY4XbRIVRd4) — Practical guidance on optimization, normalization, and regularization.
 
@@ -160,17 +147,16 @@ Knowing that a cup appears somewhere in an image is not enough for a robot arm t
 ### 10.4.1 Two-Stage Detectors
 
 Two-stage detectors split localization and recognition into a coarse proposal step followed by fine region refinement. **Faster R-CNN** exemplifies this paradigm:
+
 1. A **Region Proposal Network (RPN)** scans feature maps to propose candidate object regions.
 2. **RoI Pooling** extracts fixed-size feature crops for each candidate box.
 3. Separate heads classify each region and refine its bounding-box coordinates.
 
-This "propose first, inspect closely second" design achieves high localization and classification accuracy—making it common in quality-critical settings such as industrial inspection—at the cost of slower inference than single-pass architectures, and it later served as the base for Mask R-CNN.
+Although this two-stage verification yields high detection accuracy, repeating classification and regression on every proposal makes inference slower than in single-stage methods. Even so, this "propose first, refine second" design became the foundation for Mask R-CNN, which extends detection to pixel-level masks.
 
 ### 10.4.2 One-Stage Detectors
 
-When a robot needs real-time perception at 30+ FPS, one-stage detectors skip the separate proposal stage and predict classes and bounding boxes in a single forward pass:
-
-- **YOLO (You Only Look Once)**: partitions the image into a spatial grid and regresses boxes and class probabilities simultaneously in real time. Modern Ultralytics releases (`YOLOv5`, `YOLOv8`, `YOLOv11`) streamline setup, training, and inference, making them convenient for rapid robotics prototyping:
+When a moving robot must avoid obstacles in real time or pick objects from a conveyor belt, cutting inference latency outweighs marginal gains in accuracy. **You Only Look Once (YOLO)** broke this bottleneck with a one-stage architecture that divides the image into a grid and predicts bounding boxes and class probabilities for every cell in a single forward pass. The original paper achieved 45 frames per second (45 FPS), demonstrating real-time object detection, and the family has continued to evolve through YOLOv5, YOLOv8, and YOLO11 (Ultralytics). In particular, Ultralytics' YOLOv8 and YOLO11 streamline installation, custom dataset training, and inference, making them common first choices for robotics prototyping.
 
 ```python
 from ultralytics import YOLO
@@ -183,43 +169,45 @@ results = model('image.jpg')
 results[0].show()
 ```
 
-- **SSD (Single Shot Detector)**: predicts detections across feature maps at multiple spatial scales. Early SSD struggled with small objects, a limitation later mitigated in the YOLOv3-and-subsequent generations by adopting Feature Pyramid Networks (FPN).
+Another representative one-stage model, **Single Shot Detector (SSD)**, predicts bounding boxes across feature maps at multiple resolutions to handle objects of varying sizes. However, weak feature fusion between shallow and deep layers made early SSD struggle with small objects. YOLOv3 and later models substantially improved small-object detection by adopting multi-scale prediction structures similar to Feature Pyramid Networks (FPN).
 
 > **Further reading**
-> - [Redmon et al., "You Only Look Once: Unified, Real-Time Object Detection" (2016)](https://arxiv.org/abs/1506.02640) — The concise, readable original YOLO paper.
+> - [Redmon et al., "You Only Look Once: Unified, Real-Time Object Detection" (2016)](https://arxiv.org/abs/1506.02640) — The original YOLO paper.
 > - [Ultralytics YOLOv8 docs](https://docs.ultralytics.com/) — End-to-end documentation from installation to custom dataset training.
-> - [Papers With Code — Object Detection](https://paperswithcode.com/task/object-detection) — Starting point for public code and historical leaderboards; verify current metrics and protocols in the official benchmarks and papers.
-> - [Dark Programmer — Understanding precision and recall](https://darkpgmr.tistory.com/162) — Clear walkthrough of detection evaluation metrics.
+> - [Papers With Code — Object Detection (Internet Archive snapshot prior to 2025 shutdown)](https://web.archive.org/web/20250115141015/https://paperswithcode.com/task/object-detection) — Starting point for public code and historical leaderboards; verify current metrics and protocols in the official benchmarks and papers.
+> - [Dark Programmer — Understanding precision and recall](https://darkpgmr.tistory.com/162) — Explains detection evaluation metrics in Korean.
 
 ### 10.4.3 Transformer-based
 
-**DETR (Detection Transformer)** reformulated object detection as a **set prediction** problem. Rather than generating thousands of hand-designed anchor boxes and pruning duplicates via Non-Maximum Suppression (NMS), DETR passes a fixed set of learnable **object queries** through a Transformer decoder and matches predictions to ground truth end to end. Although vanilla DETR suffered from slow convergence during training, its clean architecture inspired faster, higher-accuracy successors including Deformable DETR, DINO, and Co-DETR.
+Conventional one-stage and two-stage detectors relied heavily on hand-designed heuristics, tiling thousands of anchor boxes across the image and pruning overlapping predictions with non-maximum suppression (NMS). **Detection Transformer (DETR)** removes those heuristics by reframing object detection as predicting a fixed-size set of objects. A fixed number of learnable `object query` vectors attend to image features via cross-attention, outputting final boxes and classes directly and enabling end-to-end training without anchors or NMS.
+
+Early DETR models required many training epochs for attention weights to converge. Follow-up work later extended Transformer detectors into real-time detection. Examples include Deformable DETR, which focuses attention locally around reference points, as well as DINO, which raises detection accuracy and convergence speed, and Co-DETR. Here, DINO refers to the DETR-based detector, which is distinct from the self-supervised DINOv2 backbone covered in §10.9.
 
 > **Further reading**
 > - [Carion et al., "End-to-End Object Detection with Transformers" (2020)](https://arxiv.org/abs/2005.12872) — The original DETR paper.
 > - [Yannic Kilcher — DETR explanation](https://www.youtube.com/watch?v=T35ba_VXkMY) — Visual walkthrough of bipartite matching and object queries.
 > - [HuggingFace — Object Detection guide](https://huggingface.co/docs/transformers/tasks/object_detection) — Running DETR models with the `transformers` library.
 > - [Zhao et al., "DETRs Beat YOLOs on Real-time Object Detection" (RT-DETR, CVPR 2024, arXiv:2304.08069)](https://arxiv.org/abs/2304.08069) — Reports speed-accuracy gains for real-time DETR variants under the paper's benchmark protocol.
-> - [Cheng et al., "YOLO-World: Real-Time Open-Vocabulary Object Detection" (CVPR 2024, arXiv:2401.17270)](https://arxiv.org/abs/2401.17270) — Extends YOLO with text-prompted open-vocabulary detection, well suited to locating arbitrary objects in robotics.
+> - [Cheng et al., "YOLO-World: Real-Time Open-Vocabulary Object Detection" (CVPR 2024, arXiv:2401.17270)](https://arxiv.org/abs/2401.17270) — Extends YOLO with text-prompted open-vocabulary detection.
 
 ---
 
 ## 10.5 Semantic Segmentation
 
-Bounding boxes remain coarse approximations for irregular objects or drivable surfaces. **Semantic segmentation** assigns a class label to every single pixel, tracing object–background boundaries far more finely—essential when distinguishing roads, sidewalks, and lane markings in autonomous driving, or isolating graspable surfaces on a cluttered workbench. Note, however, that a predicted semantic mask is not an exact physical contour; reliable robotic grasping still requires depth measurements, instance separation, and uncertainty checks.
+Bounding boxes enclose background pixels alongside the object. That makes them too coarse when a robot needs to grasp a slender tool handle or follow the edge between a road and a sidewalk. **Semantic segmentation** assigns a class label to every pixel in the image, tracing fine boundaries between objects and background. Separating drivable road, sidewalk, and lane markings in autonomous driving is a typical use case. Still, a predicted segmentation mask does not always align exactly with the true physical contour. Robotic grasping pipelines therefore pair it with depth measurements, instance separation, and prediction uncertainty to leave a safety margin.
 
-Across CNN and Transformer eras, four architectures represent the major design milestones:
+Representative pixel-level segmentation architectures evolved around different strategies for restoring spatial resolution and widening context:
 
 | Model | Characteristics |
 | --- | --- |
-| FCN | An early representative of fully convolutional end-to-end segmentation |
-| U-Net | Encoder-Decoder structure, originated in medical imaging |
-| DeepLab v3+ | Atrous convolution, multi-scale |
-| SegFormer | Transformer-based, lightweight decoder |
+| FCN | Early model performing end-to-end segmentation using convolutions alone without fully connected layers |
+| U-Net | Encoder-decoder structure, proposed for medical image segmentation |
+| DeepLab v3+ | Aggregates multi-scale context via atrous (dilated) convolutions |
+| SegFormer | Transformer encoder with a lightweight MLP decoder |
 
-Among these, **U-Net** established the standard encoder–decoder template with skip connections: the encoder downsamples resolution to capture semantic context, while the decoder restores full spatial resolution and merges fine detail across skip connections—a pattern reused heavily in depth estimation and generative modeling.
+Among these, **U-Net** established a template used well beyond segmentation. Its encoder downsamples spatial resolution to compress global context ("what is in the scene"), and its decoder upsamples back to the original pixel grid. To recover sharp boundary details easily lost during upsampling, a **skip connection** passes feature maps directly from the same-resolution encoder stage to the decoder. This encoder-decoder plus skip-connection pattern also serves as a core backbone in monocular depth estimation and image generation models.
 
-Using modern pretrained segmentation models such as SegFormer requires only a few lines via HuggingFace `transformers`:
+Using the HuggingFace `transformers` library, you can load a lightweight Transformer segmentation model such as SegFormer directly for inference:
 
 ```python
 # Using a segmentation model (transformers library)
@@ -231,35 +219,34 @@ model = SegformerForSemanticSegmentation.from_pretrained(
 ```
 
 > **Further reading**
-> - [Papers With Code — Semantic Segmentation](https://paperswithcode.com/task/semantic-segmentation) — Current benchmarks and open-source baselines.
-> - [HuggingFace — Image Segmentation](https://huggingface.co/docs/transformers/tasks/semantic_segmentation) — Practical guide to training and evaluating models like SegFormer.
-> - [Two Minute Papers — videos on semantic segmentation](https://www.youtube.com/@TwoMinutePapers) — Short visual summaries of recent segmentation papers.
+> - [Papers With Code — Semantic Segmentation (Internet Archive snapshot prior to 2025 shutdown)](https://web.archive.org/web/20241226120222/https://paperswithcode.com/task/semantic-segmentation) — Starting point for public implementations and historical leaderboards.
+> - [HuggingFace — Image Segmentation](https://huggingface.co/docs/transformers/tasks/semantic_segmentation) — Guide to using models such as SegFormer.
+> - [Two Minute Papers — videos on semantic segmentation](https://www.youtube.com/@TwoMinutePapers) — Short video overviews of research results.
 
 ---
 
 ## 10.6 Instance & Panoptic Segmentation
 
-Semantic segmentation answers "which pixels belong to the class *chair*," yet it merges adjacent chairs into one blob. If a robot receives the command "pick up the chair on the left," it must separate individual object instances—and ideally understand background regions at the same time:
+Semantic segmentation assigns only a class label ("chair") to each pixel, merging three adjacent chairs into a single region of "chair pixels." Yet instructing a robot to "pick up the chair on the left" or "move the second box in front" requires separating individual instances within the same class.
 
-- **Instance Segmentation**: detects and masks each individual object instance separately. **Mask R-CNN** extends Faster R-CNN by adding a parallel pixel-mask prediction branch alongside box regression and classification.
-- **Panoptic Segmentation**: unifies semantic and instance segmentation into a single coherent scene parse, distinguishing countable **things** (individual objects such as chairs, cars, or cups) by instance while labeling uncountable **stuff** (background regions such as floor, sky, or road) semantically.
+- **Instance Segmentation**: distinguishes and predicts a separate mask for each individual object ("chair 1, 2, 3") even within the same class. **Mask R-CNN** extends Faster R-CNN's region-proposal pipeline with a small branch that predicts pixel masks, solving box detection and instance segmentation together.
+- **Panoptic Segmentation**: unifies semantic and instance segmentation in a single output. It numbers countable **things** (such as chairs or cars) by instance while grouping uncountable **stuff** (such as sky or road) into class-level regions to account for every pixel in the scene.
 
 > **Further reading**
-> - [He et al., "Mask R-CNN" (2017)](https://arxiv.org/abs/1703.06870) — The landmark paper for instance segmentation.
-> - [Detectron2](https://github.com/facebookresearch/detectron2) — Meta's modular detection and segmentation library with clean Mask R-CNN implementations.
+> - [He et al., "Mask R-CNN" (2017)](https://arxiv.org/abs/1703.06870) — The original Mask R-CNN paper.
+> - [Detectron2](https://github.com/facebookresearch/detectron2) — Meta's detection and segmentation framework containing models such as Mask R-CNN.
 
 ---
 
 ## 10.7 Depth Estimation
 
-While stereo cameras and LiDAR measure distance directly, payload- and cost-constrained robots—such as micro aerial vehicles or compact mobile platforms—often carry only a single RGB camera. **Monocular depth estimation** predicts a dense depth map from one image, using learned visual cues (perspective, occlusion, relative scale) to infer 3D layout without extra range hardware. Recent foundation-scale training has dramatically boosted cross-domain generalization.
+While detection and segmentation read 2D information ("what is at which pixel"), a robot reaching for an object or avoiding an obstacle needs 3D depth to know how far away it is. **Monocular depth estimation** predicts per-pixel depth from a single RGB image without stereo cameras or heavy LiDAR sensors. Saving sensor cost and weight makes it especially useful on payload-constrained drones and compact mobile robots. Models trained on large datasets such as Depth Anything (2024) also broaden practical use by predicting consistent depth across unseen indoor and outdoor scenes.
 
-Three model families illustrate the progression from general relative depth to metric predictions:
-- **MiDaS**: trained across diverse multi-domain datasets for robust general-purpose depth estimation
-- **Depth Anything**: leverages large-scale unlabeled data for foundation-model-level generalization
-- **ZoeDepth**: bridges relative pretraining with metric depth prediction in meters
+Representative monocular depth models differ in training data scale and output units:
 
-Running monocular depth estimation out of the box takes just a single HuggingFace `pipeline` call:
+- **MiDaS**: laid the groundwork for general-purpose monocular depth estimation by mixing multiple depth datasets with different characteristics.
+- **Depth Anything**: applied large-scale pseudo-labeling across roughly 62 million unlabeled images, substantially improving generalization to unseen environments.
+- **ZoeDepth**: estimates absolute depth in meters (metric depth) rather than stopping at relative ordering.
 
 ```python
 # Using Depth Anything
@@ -270,28 +257,29 @@ result = pipe("image.jpg")
 depth = result['depth']
 ```
 
-**Caveat**: by default, MiDaS and Depth Anything output **relative depth**—telling you that object A is closer than object B, not how many meters away A lies. Whenever downstream planning or grasping requires absolute scale, use a metric model such as ZoeDepth or the metric variant of Depth Anything V2, or align predictions against a physical scale sensor.
+When connecting a monocular depth model to robot control, always verify the **scale** of its output. By default, MiDaS and Depth Anything output **relative depth** rather than absolute distance. They tell you that object A is closer than object B and capture relative proportions, yet using those numbers directly as metric distances can cause collisions due to scale error. When path planning or grasping requires distance in meters, use a metric model such as ZoeDepth or the metric variant of Depth Anything V2, or calibrate scale using a separate sensor or geometric cue.
 
 > **Further reading**
 > - [Yang et al., "Depth Anything: Unleashing the Power of Large-Scale Unlabeled Data" (2024)](https://arxiv.org/abs/2401.10891) — The original Depth Anything paper.
-> - [Godard et al., "Digging Into Self-Supervised Monocular Depth Estimation" (Monodepth2, ICCV 2019, arXiv:1806.01260)](https://arxiv.org/abs/1806.01260) — Foundational baseline for self-supervised monocular depth.
-> - [HuggingFace — Monocular Depth Estimation](https://huggingface.co/docs/transformers/tasks/monocular_depth_estimation) — Ready-to-run inference and fine-tuning examples.
-> - [Papers With Code — Monocular Depth Estimation](https://paperswithcode.com/task/monocular-depth-estimation) — Benchmarks across indoor and outdoor datasets.
+> - [Godard et al., "Digging Into Self-Supervised Monocular Depth Estimation" (Monodepth2, ICCV 2019, arXiv:1806.01260)](https://arxiv.org/abs/1806.01260) — Common baseline for self-supervised monocular depth estimation.
+> - [HuggingFace — Monocular Depth Estimation](https://huggingface.co/docs/transformers/tasks/monocular_depth_estimation) — Ready-to-run code examples.
+> - [Papers With Code — Monocular Depth Estimation (Internet Archive snapshot prior to 2025 shutdown)](https://web.archive.org/web/20241128105333/https://paperswithcode.com/task/monocular-depth-estimation) — Starting point for public implementations and historical leaderboards.
 
 ---
 
 ## 10.8 Advanced: Training Recipes
 
-Model architecture is only half of a perception experiment. Even with the network fixed, learning-rate schedules, data augmentation, and regularization strongly govern convergence speed and final accuracy—often separating a mediocre baseline from a competitive result.
+Sometimes an off-the-shelf pretrained model is not enough, and you must train or fine-tune on robot-specific data. Even with the exact same network architecture, the training configuration strongly determines whether training converges and what final accuracy it reaches. Reproducing paper results requires aligning the model structure together with the learning-rate schedule, data augmentation, and regularization as a complete recipe.
 
-**Learning Rate Schedule**:
-- **Cosine Annealing with Warm-up**: ramps the learning rate linearly from zero to the target peak over the initial warm-up epochs (preventing early gradient spikes, especially in Transformers), then decays it smoothly along a half-cosine curve:
+Early in training, weights are still unstable and large update steps can cause gradients to spike, whereas later in training they need to settle steadily near a minimum of the loss. A **learning-rate schedule** controls this progression:
+
+- **Cosine Annealing with Warm-up**: ramps the learning rate linearly from zero to the target peak over the initial warm-up epochs to get past early instability. It then decays the rate smoothly along a cosine curve toward the minimum. After warm-up, the decay phase follows:
 
 $$\eta_t = \eta_{min} + \frac{1}{2}(\eta_{max} - \eta_{min})\left(1 + \cos\left(\frac{t \cdot \pi}{T}\right)\right)$$
 
-- **OneCycleLR**: raises the learning rate once before annealing it down, often enabling faster convergence ("super-convergence") within fewer epochs.
+Here `η_t` is the learning rate at epoch `t`, `η_max` and `η_min` are the starting and minimum values, and `T` is the total number of epochs over which cosine decay runs (`T_max` in the code below).
 
-In PyTorch, both schedules wrap the optimizer cleanly:
+- **OneCycleLR**: a single-cycle schedule that raises the learning rate once to its maximum and then decays it gradually over the training run. Smith termed the resulting convergence in far fewer epochs than usual super-convergence.
 
 ```python
 import torch.optim as optim
@@ -307,40 +295,43 @@ scheduler = optim.lr_scheduler.OneCycleLR(
 )
 ```
 
-**Data Augmentation**: diversifying training inputs reduces overfitting to lighting, viewpoint, and background clutter. Four augmentation strategies appear frequently in vision recipes:
+In vision problems with limited data, **data augmentation** perturbs inputs so the model does not overfit to lighting, viewpoint, or background variations. Different tasks rely on different combinations:
 
 | Technique | Description | Main use |
 |------|------|---------|
-| **RandAugment** | applies N transformations at magnitude M at random | general classification |
-| **CutMix** | replaces an image region with another image and mixes the labels proportionally | classification |
-| **MixUp** | linearly interpolates two images and their labels | classification |
-| **Mosaic** | composes 4 images into one | detection (YOLO family) |
+| RandAugment | selects N transformations at magnitude M at random | general classification |
+| CutMix | replaces an image region with another image and mixes labels proportionally by area | classification |
+| MixUp | linearly interpolates two images and their labels | classification |
+| Mosaic | stitches 4 images into one | detection (YOLO family) |
 
-`torchvision.transforms.v2` provides a built-in `RandAugment` transform ready to compose into a preprocessing pipeline:
+With the `torchvision.transforms.v2` API, you can compose RandAugment and normalization cleanly in a few lines:
 
 ```python
+import torch
 import torchvision.transforms.v2 as T
 
 # RandAugment
 transform = T.Compose([
     T.RandAugment(num_ops=2, magnitude=9),
-    T.ToTensor(),
+    T.ToImage(),                           # v2 uses ToImage + ToDtype instead of ToTensor
+    T.ToDtype(torch.float32, scale=True),
     T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
 ])
 ```
 
-**Regularization**: complementary constraints keep networks from memorizing training noise:
-- **Label Smoothing**: replaces hard `0`/`1` targets with soft probabilities (e.g., `0.1`, `0.9`) via `nn.CrossEntropyLoss(label_smoothing=0.1)`, curbing overconfident logits.
-- **Stochastic Depth**: randomly drops residual blocks during training, improving generalization in deep ResNet- and Transformer-style architectures.
-- **Weight Decay**: typically set to `weight_decay=0.01~0.05`, using decoupled weight decay in `AdamW`.
+**Regularization** techniques are added so the network does not memorize incidental patterns in the training data:
 
-**Gradient Clipping**: caps gradient norms before each optimizer step to prevent destabilizing spikes, a routine safeguard when training Transformers:
+- **Label Smoothing**: replaces sharp hard labels (1 for the target class, 0 elsewhere) with soft labels by subtracting `ε` (such as `0.1`) from the target probability and distributing it uniformly across all classes. This curbs overconfident predictions and is applied directly in PyTorch with `nn.CrossEntropyLoss(label_smoothing=0.1)`.
+- **Stochastic Depth**: randomly skips residual blocks during training, producing an ensemble-like effect that reduces overfitting in deep ResNet-family models.
+- **Weight Decay**: adds `weight_decay=0.01–0.05` to the optimizer to keep weights from growing too large. In particular, `AdamW` applies decoupled weight decay separately from the adaptive gradient update.
+
+When training deep architectures such as Transformers where attention scores can shift abruptly, use **gradient clipping**. Capping the norm of the gradient vector prevents weights from diverging during updates:
 
 ```python
 torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
 ```
 
-**Diagnosing Problems from the Loss Curve**: watching training and validation losses side by side quickly reveals which hyperparameter to adjust next:
+When monitoring training logs, the shape of the loss curves quickly reveals both the cause of a problem and the adjustment to make:
 
 | Pattern | Diagnosis | Response |
 |------|------|------|
@@ -350,7 +341,7 @@ torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
 | train loss becomes NaN | Gradient explosion | gradient clipping, sharply reduce learning rate, validate data |
 | val loss drops early then completely plateaus | Learning rate too low or schedule issue | add warm-up, apply cosine schedule |
 
-**Distributed Training — PyTorch DDP basics**: when datasets or backbones outgrow a single GPU's time budget, **DistributedDataParallel (DDP)** replicates the model across multiple GPUs and synchronizes gradients cleanly via `torchrun`:
+When models and datasets grow large enough that a single GPU takes days per experiment, training must be split across multiple GPUs. **DistributedDataParallel (DDP)** is PyTorch's standard distributed training mode, replicating the model on each GPU and synchronizing only the gradients computed on separate minibatches:
 
 ```python
 # Minimal DDP structure (launch with torchrun)
@@ -369,9 +360,9 @@ model = DDP(model, device_ids=[local_rank])
 ```
 
 > **Further reading**
-> - [Goyal et al., "Accurate, Large Minibatch SGD" (2017)](https://arxiv.org/abs/1706.02677) — Establishes the linear learning-rate scaling rule for large-batch distributed training.
-> - [PyTorch DDP Tutorial](https://pytorch.org/tutorials/intermediate/ddp_tutorial.html) — Official guide to multi-GPU distributed training.
-> - [Wightman et al., "ResNet strikes back" (2021)](https://arxiv.org/abs/2110.00476) — Demonstrates how modern training recipes alone substantially boost a classic ResNet's accuracy.
+> - [Goyal et al., "Accurate, Large Minibatch SGD" (2017)](https://arxiv.org/abs/1706.02677) — Learning-rate scaling rule for large-scale training.
+> - [PyTorch DDP Tutorial](https://docs.pytorch.org/tutorials/intermediate/ddp_tutorial.html) — Official guide to distributed training.
+> - [Wightman et al., "ResNet strikes back" (2021)](https://arxiv.org/abs/2110.00476) — Reached 80.4% ImageNet top-1 accuracy with an unchanged ResNet-50 architecture by updating only the training recipe.
 
 > **Exercise**: [Data Augmentation visualization](https://alexjunholee.github.io/robotics-practice/app.html#data_augmentation)
 > Inspect interactively how RandAugment, CutMix, and MixUp alter training images and labels.
@@ -383,28 +374,28 @@ model = DDP(model, device_ids=[local_rank])
 
 ## 10.9 Advanced: Self-Supervised and Contrastive Learning
 
-Robotics data is inherently label-scarce: a deployed robot can record tens of thousands of camera frames effortlessly, yet annotating every frame with bounding boxes or segmentation masks is prohibitive. **Self-supervised learning** extracts supervisory signals directly from the raw images themselves, training strong visual representations without manual labels.
+Operating a robot for even a single day yields tens of thousands of camera frames, yet manually annotating every frame with bounding boxes or pixel masks requires substantial time and cost. **Self-supervised learning** generates supervisory signals directly from the raw image corpus itself so a model can learn useful visual representations without manual labels.
 
-**Contrastive Learning** trains an encoder so that differently augmented views of the same image (**positive pairs**) cluster together in embedding space while views from distinct images (**negative pairs**) are pushed apart:
-- **SimCLR**: generates positive pairs by applying random augmentations to each image and treats all other images in the minibatch as negatives, which requires large batch sizes for strong representations.
-- **MoCo (Momentum Contrast)**: maintains a dynamic queue of encoded keys updated by a momentum encoder, decoupling the number of available negatives from the current batch size.
+One major branch, **contrastive learning**, trains an encoder with a straightforward principle: two differently augmented views of the same scene (**positive pair**) are pulled closer in embedding space, while views from distinct images (**negative pair**) are pushed apart.
 
-Both approaches optimize variants of the **InfoNCE loss**:
+- **SimCLR**: generates two augmented views of each image as a positive pair and treats all remaining images in the same minibatch as negatives. Obtaining enough negatives requires large batch sizes.
+- **MoCo (Momentum Contrast)**: maintains a momentum encoder and a separate queue that accumulates embeddings from past batches, enabling comparison against many negatives even at small batch sizes.
+
+Its core objective, the **InfoNCE loss**, casts this attraction and repulsion in the form of a softmax classification loss:
 
 $$\mathcal{L} = -\log \frac{\exp(\text{sim}(z_i, z_j) / \tau)}{\sum_{k=1}^{2N} \mathbb{1}_{[k \neq i]} \exp(\text{sim}(z_i, z_k) / \tau)}$$
 
-Here `sim` denotes cosine similarity and `τ` is a temperature hyperparameter; the numerator pulls positive pairs together while the denominator pushes them away from all negative pairs in the pool.
+Applying two augmentations to each of `N` images in a minibatch produces `2N` embeddings. Here `z_i` and `z_j` are two embeddings derived from the same source image, `sim` is cosine similarity, and `τ` is the temperature controlling the sharpness of the distribution. Minimizing this loss increases the positive-pair similarity in the numerator while lowering the similarities of the many negative pairs summed in the denominator.
 
-**Masked Image Modeling — MAE**: adapting BERT's masked language modeling to Vision Transformers, Masked Autoencoders (**MAE**) randomly mask 75% of an image's patches and train the network to reconstruct missing pixels from the visible 25%:
-- **Why 75% masking**: images carry far more spatial redundancy than text, so masking most patches prevents trivial local interpolation and forces the encoder to learn global semantic structure.
-- **Efficiency**: because the heavy ViT encoder processes only the unmasked 25% of tokens, pretraining speeds up substantially—the original MAE paper reports a pretraining time reduction of more than 3×. (Compute savings do not equal the masking ratio directly, since self-attention scales superlinearly in token count and the lightweight decoder adds overhead.)
+Unlike contrastive learning, another family of methods learns representations without negative pairs by masking part of the input and reconstructing it. **Masked Autoencoders (MAE)** randomly mask 75% of a ViT's input patches and train the network to reconstruct the masked pixels from the remaining 25%, adapting BERT's fill-in-the-blank pretraining idea from NLP to vision. Because images have far more spatial redundancy between neighboring pixels than text, masking only a small fraction lets a model fill the gap trivially by copying nearby colors. A 75% masking ratio is needed to force the network to learn structural object representations.
 
-**Connection to DINOv2**: **DINOv2** learns general-purpose dense features through **self-distillation**, pairing a student network with a teacher whose weights are updated as an exponential moving average (EMA) of the student:
-- **Self-distillation**: student and teacher share an identical ViT architecture, with the teacher tracking a slow-moving EMA of the student.
-- **Sharpening + batch normalization**: sharpening (low temperature) on the teacher's output combined with SwAV's Sinkhorn-Knopp batch normalization prevents representation collapse, replacing the mean-centering used in DINO v1.
-- **Frozen-backbone evaluation**: frozen DINOv2 features perform competitively with supervised backbones, though evaluation protocols differ across tasks—ImageNet classification uses a training-free `k`-NN classifier, whereas ADE20K semantic segmentation trains a linear probe and reports mIoU. Always check the paper's exact metric and model size when citing numbers.
+In the original paper, feeding only the unmasked 25% of patches into the heavy encoder sped up pretraining by more than 3×. Still, actual compute savings do not scale strictly linearly with the masking ratio, since attention cost grows superlinearly with token count and the decoder adds work.
 
-Because frozen self-supervised backbones already capture rich semantics, adapting DINOv2 to a new classification task often requires training only a lightweight linear head:
+**DINOv2**, widely used as a robotics backbone, belongs to the **self-distillation** family. A student and teacher share the same network architecture, and the teacher's weights slowly track the student via an exponential moving average (EMA). Training also has to prevent representation collapse, in which the model outputs the same constant vector for every input. To avoid collapse, the teacher's output undergoes low-temperature **sharpening** and bias-suppressing **centering**. DINO v1 subtracted the mean of teacher outputs, whereas DINOv2 replaced that step with SwAV's Sinkhorn-Knopp centering.
+
+In the DINOv2 paper, the authors froze the self-supervised backbone and evaluated it across benchmarks. They measured ImageNet classification with a linear probe and training-free k-NN, and ADE20K semantic segmentation with linear-probe mIoU. The resulting accuracy was competitive with supervised pretrained models. When citing results, report the evaluation protocol and model size together for a fair comparison.
+
+In practice, you can download a pretrained DINOv2 backbone from HuggingFace, freeze its weights, and train only a lightweight classification head tailored to a small dataset of your own.
 
 ```python
 from transformers import AutoModel, AutoImageProcessor
@@ -430,41 +421,43 @@ class MyClassifier(nn.Module):
 ```
 
 > **Further reading**
-> - [Chen et al., "A Simple Framework for Contrastive Learning of Visual Representations (SimCLR)" (2020)](https://arxiv.org/abs/2002.05709) — Foundational contrastive learning framework.
+> - [Chen et al., "A Simple Framework for Contrastive Learning of Visual Representations (SimCLR)" (2020)](https://arxiv.org/abs/2002.05709) — Representative contrastive learning paper.
 > - [He et al., "Masked Autoencoders Are Scalable Vision Learners" (2022)](https://arxiv.org/abs/2111.06377) — The original MAE paper.
-> - [Oquab et al., "DINOv2: Learning Robust Visual Features without Supervision" (2024)](https://arxiv.org/abs/2304.07193) — The original DINOv2 paper.
+> - [Oquab et al., "DINOv2: Learning Robust Visual Features without Supervision" (TMLR 2024)](https://arxiv.org/abs/2304.07193) — The original DINOv2 paper.
 
 ---
 
 ## 10.10 Advanced: Knowledge Distillation
 
-Large perception backbones and vision foundation models often exceed the latency and memory limits of onboard robotics compute such as an NVIDIA Jetson. **Knowledge distillation** compresses a large pretrained **teacher** model into a compact **student** model capable of real-time edge inference—for instance, distilling SAM into lightweight real-time variants.
+Self-supervised learning and large-scale pretraining have greatly raised the accuracy of large models, yet networks with hundreds of millions of parameters rarely run in real time on power- and GPU-memory-constrained onboard robot computers. **Knowledge distillation** is a compression technique that transfers a heavy model's capabilities onto edge devices. It trains a smaller, faster **student** model to mimic the rich output signals of a verified larger **teacher** model. For example, MobileSAM distills the heavy image encoder of the Segment Anything Model (SAM) into a much smaller encoder, substantially reducing execution time.
 
-Rather than training the student solely on one-hot ground-truth labels, distillation trains it to match the teacher's richer **soft targets**. For an image of a cat, a hard label is simply `[1, 0, 0]`, whereas a teacher might output `[0.85, 0.10, 0.05]`, encoding informative similarity structure (that a cat resembles a dog far more than an airplane).
+A teacher provides a better training signal than simple ground-truth labels (`hard label`) because its **soft prediction** carries inter-class similarity information. Across the three classes (cat, dog, car), a hard label for a cat image is simply `[1, 0, 0]`, leaving 1 for the target and zeroing out everything else. By contrast, a trained teacher might output `[0.85, 0.10, 0.05]`, conveying the dark knowledge that the image resembles a dog much more closely than a car.
 
-**Soft Targets and Temperature Scaling**: dividing logits `z_t` (teacher) and `z_s` (student) by a temperature `τ > 1` (typically `τ = 3~5`) flattens the softmax distribution `σ(·)` so dark-knowledge inter-class relationships stand out more clearly in the KL-divergence loss:
+To preserve those small probability differences among non-target classes, divide the logits by a temperature `τ` (`τ > 1`) to flatten the distribution before measuring the difference with KL divergence. The code example below uses `τ = 4`:
 
 $$\mathcal{L}_{KD} = \text{KL}\left(\sigma\left(\frac{z_t}{\tau}\right) \| \sigma\left(\frac{z_s}{\tau}\right)\right)$$
 
-The overall training objective blends standard cross-entropy on ground-truth labels with temperature-scaled distillation loss:
+Here `z_t` and `z_s` are the teacher and student logits, and `σ` is the softmax function. During training, this distillation loss is combined as a weighted sum with the hard-label loss against the ground-truth targets:
 
 $$\mathcal{L} = \alpha \cdot \mathcal{L}_{CE}(y, \sigma(z_s)) + (1 - \alpha) \cdot \tau^2 \cdot \mathcal{L}_{KD}$$
 
-Multiplying the distillation loss by `τ^2` compensates for the `1/τ^2` scaling of gradient magnitudes introduced by dividing the logits by `τ`.
+Here `y` is the ground-truth label and `α` sets the balance between the two loss terms. Because dividing logits by `τ` reduces the backpropagated gradient magnitude of the soft-target loss by `1/τ^2`, multiplying the second term by `τ^2` restores its balance with the hard-label loss.
 
-**Feature-based Distillation (FitNets)**: when matching output logits alone is insufficient—especially for dense prediction tasks—feature distillation aligns intermediate representations directly through a projection layer `r` that matches student and teacher channel dimensions:
+When you want the student to match intermediate hidden spatial features as well as final output logits, use **Feature-based Distillation (FitNets)**:
 
 $$\mathcal{L}_{feat} = \|f_t(x) - r(f_s(x))\|^2$$
 
-In practice, distillation has produced fast, deployable counterparts to major vision foundation models:
+Here `f_t(x)` and `f_s(x)` are intermediate feature maps from the teacher and student layers for the same input `x`. The projection layer `r` aligns the smaller student feature channels and dimensions to the teacher's. This allows the student to inherit rich intermediate spatial representations that would otherwise be discarded right before the final classifier.
+
+Recent work has applied these ideas to shrink large Vision Foundation Models (VFMs) down to sizes deployable on robots:
 
 | Teacher | Student | Method |
 |---------|---------|------|
-| SAM (ViT-H) | MobileSAM | Replace the image encoder with a lightweight ViT, distillation |
-| SAM (ViT-H) | FastSAM | Replace the entire pipeline with a YOLO architecture |
-| DINOv2-giant | DINOv2-small | Distill into a smaller version of the same architecture |
+| SAM (ViT-H) | MobileSAM | Replace the image encoder with a small ViT and distill |
+| SAM | FastSAM | Train YOLOv8-seg on a subset of SAM's dataset (SA-1B) |
+| DINOv2 ViT-g | DINOv2 ViT-S/B/L | Distill the large model into smaller ViTs from the same family |
 
-The function below implements standard logit-level knowledge distillation in PyTorch:
+The function below implements standard logit-level knowledge distillation combining soft and hard targets in PyTorch:
 
 ```python
 import torch
@@ -494,34 +487,45 @@ def distillation_loss(student_logits, teacher_logits, labels,
 
 ## 10.11 Advanced: Domain Adaptation
 
-Perception models trained in simulation—or even on curated indoor benchmarks—frequently suffer sharp accuracy drops when deployed on a real outdoor robot. This mismatch between training and deployment distributions is called **domain shift**, and **domain adaptation** develops methods to bridge it—sitting directly at the heart of robotics' **sim-to-real gap**.
+Even after compressing a model and deploying it onto a real robot, a detector that scored 99% accuracy on a lab dataset often drops sharply in front of a sunlit window or an unfamiliar factory floor. This mismatch between training and deployment distributions, whether transferring a simulation-trained model to hardware or an indoor-trained model to outdoor operation, is called **domain shift**. The sim-to-real gap encountered in robotics (see Ch.8 §8.5) is a canonical instance of this problem, and **domain adaptation** develops methods to bridge it.
 
-Formally, domain adaptation starts with a labeled **source domain** `D_s` (such as synthetic simulator renders or an existing public dataset) and an unlabeled or sparsely labeled **target domain** `D_t` (the physical deployment environment), aiming to preserve task performance on `D_t`.
+The problem setup is structured as follows:
 
-**Domain Randomization**: the simplest and often most effective strategy randomizes simulator parameters aggressively during data generation so that real-world conditions look like just another variation within the training distribution:
+- **Source domain `D_s` (labeled)**: simulator-generated data or a prebuilt training dataset
+- **Target domain `D_t` (unlabeled or sparsely labeled)**: data from the physical deployment environment where the robot operates
+- **Goal**: enable a model trained on `D_s` to maintain its performance on `D_t` despite the distribution shift
+
+In practice, three main approaches are used depending on available data and deployment constraints.
+
+**Domain Randomization**:
+
+Instead of trying to match simulator backgrounds and sensor conditions identically to reality when generating synthetic training data, you vary environment parameters randomly across a wide range:
+
 - **Texture**: randomize wall, floor, and object surface textures on every episode
 - **Lighting**: vary light positions, colors, and intensities
-- **Camera parameters**: perturb focal length, mounting pose, and viewing angle
-- **Physical parameters**: sample friction coefficients, masses, and inertias across plausible ranges
+- **Camera parameters**: add noise to focal length, mounting pose, and viewing angle
+- **Physical parameters**: sample friction coefficients, masses, and inertias across wide ranges
 
-**Adversarial Domain Adaptation**: introduces a domain discriminator alongside the main task head so that the shared feature extractor learns representations useful for the task yet indistinguishable across `D_s` and `D_t`:
+Tobin et al. (2017) showed that if the variations generated in simulation are broad and diverse enough, the real world can be encompassed as one instance within that distribution.
+
+**Adversarial Domain Adaptation**:
+
+If even a small set of unlabeled images can be collected from the real environment, adversarial training can push the feature extractor to learn domain-invariant representations. Alongside the main task classifier, a **domain discriminator** is added to predict whether a given feature comes from simulation (`D_s`) or reality (`D_t`):
 
 ```
 Input --> Feature Extractor --> [Task Classifier]      --> Task Loss
                               \--> [Domain Discriminator] --> Domain Loss (GRL)
 ```
 
-A **Gradient Reversal Layer (GRL)** flips the sign of gradients flowing back from the domain discriminator, encouraging the feature extractor to confuse the discriminator while the task classifier trains normally on `D_s`:
+A **Gradient Reversal Layer (GRL)** inserted between the two branches passes inputs through unchanged during the forward pass, but flips the sign of gradients returning during backpropagation. As a result, the task classifier trains normally on labeled `D_s` data while the feature extractor updates its weights to keep the domain discriminator from distinguishing `D_s` and `D_t`:
 
 $$\mathcal{L} = \mathcal{L}_{task}(D_s) - \lambda \cdot \mathcal{L}_{domain}(D_s, D_t)$$
 
-The minus sign reflects this minimax game: the feature extractor maximizes domain confusion (analogous to GAN adversarial training) while minimizing task error.
+Here `λ` balances the two loss terms. As the minus sign indicates, the feature extractor works to increase `L_domain` while the discriminator works to decrease the same `L_domain`, forming a minimax game akin to a GAN. What remains is a representation useful for the task yet stripped of domain-specific cues.
 
-**Test-Time Adaptation (TTA)**: updates a model online after deployment using only incoming unlabeled test frames, without touching the original training dataset:
-- **TENT**: adapts batch-normalization affine parameters online by minimizing prediction entropy.
-- **CoTTA**: extends TTA to continually shifting target distributions over long deployments.
+**Test-Time Adaptation (TTA)**:
 
-The simplified TENT loop below freezes all network weights except batch-normalization scale and shift parameters (`weight` and `bias`), updating them against test-batch statistics:
+If deployment conditions continue to change after the model is already on the robot, such as dimming light or rain, **Test-Time Adaptation (TTA)** adjusts the model incrementally using only incoming test batches during inference, without revisiting the training dataset. **TENT** updates only the affine parameters (`weight` and `bias`) of Batch Normalization layers in real time so that target-domain predictions become sharper and prediction entropy drops. **CoTTA** extends this idea to continual settings where the distribution shifts continuously over time.
 
 ```python
 # Simplified TENT update
@@ -547,25 +551,29 @@ for batch in test_loader:
     optimizer.zero_grad()
 ```
 
-**Connection to the sim-to-real gap**: in practice, teams combine these tools according to their target environment and available real-world data:
-1. Generate diverse synthetic training data via domain randomization.
-2. Bridge residual visual gaps with adversarial adaptation (or targeted fine-tuning) on a small set of real frames.
-3. Apply test-time adaptation after deployment if conditions drift continually.
+**Connection to the Sim-to-Real Gap**:
 
-Running all three stages is not a mandatory recipe—many deployed systems rely on domain randomization alone, fine-tune directly on real data, or disallow post-deployment weight updates under strict safety and compute budgets.
+In practice, teams combine these techniques depending on their goal, available resources, and safety requirements. A typical pipeline follows three steps:
+
+1. Generate diverse synthetic training data in volume via **domain randomization**.
+2. Reduce residual distribution mismatch with **adversarial adaptation** on a small amount of data collected in the real robot environment.
+3. Track changing field conditions after deployment with **TTA**.
+
+Of course, all three stages need not always be bundled together. Domain randomization alone may suffice before fine-tuning on a small real dataset, and safety-critical robots often disallow TTA so model weights never change after deployment. Ultimately, the right combination depends on both safety constraints and onboard compute budgets.
+
+Pipelines that train task- and dataset-specific models for classification, detection, segmentation, and monocular depth estimation, then compress and adapt them for deployment, already form the backbone of many robot systems. However, collecting new labels and retraining every time a new object appears in the workspace scales poorly. Ch.11 turns to VFMs, which pretrain on internet-scale data to recognize and segment novel objects and scenes directly without additional training (zero-shot).
 
 > **Further reading**
-> - [Tobin et al., "Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World" (2017)](https://arxiv.org/abs/1703.06907) — The foundational domain randomization paper.
-> - [Ganin et al., "Domain-Adversarial Training of Neural Networks" (2016)](https://arxiv.org/abs/1505.07818) — Introduces the Gradient Reversal Layer (GRL) for adversarial adaptation.
-> - [Wang et al., "TENT: Fully Test-Time Adaptation by Entropy Minimization" (2021)](https://arxiv.org/abs/2006.10726) — Foundational entropy-minimization TTA method.
-> - [Wen et al., "FoundationPose: Unified 6D Pose Estimation and Tracking of Novel Objects" (CVPR 2024, arXiv:2312.08344)](https://arxiv.org/abs/2312.08344) — Unified 6D pose estimation and tracking for novel objects from a CAD model or a few reference images.
+> - [Tobin et al., "Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World" (2017)](https://arxiv.org/abs/1703.06907) — The original domain randomization paper.
+> - [Ganin et al., "Domain-Adversarial Training of Neural Networks" (2016)](https://arxiv.org/abs/1505.07818) — Adversarial domain adaptation paper using GRL (JMLR).
+> - [Wang et al., "TENT: Fully Test-Time Adaptation by Entropy Minimization" (2021)](https://arxiv.org/abs/2006.10726) — The original TENT paper (ICLR 2021).
+> - [Wen et al., "FoundationPose: Unified 6D Pose Estimation and Tracking of Novel Objects" (CVPR 2024, arXiv:2312.08344)](https://arxiv.org/abs/2312.08344) — Estimates and tracks 6D poses of novel objects using only a CAD model or a few reference images.
 
 ---
 
 > **Technical Timeline: Deep Learning for Perception**
-> - **2012**: AlexNet wins the ImageNet challenge by a wide margin, launching the deep-learning revolution and signaling the shift away from hand-crafted features.
-> - **2014~2016**: VGGNet, GoogLeNet, and ResNet emerge; ResNet's (2015) residual connections unlock networks hundreds of layers deep, while Faster R-CNN (2015) and YOLO (2016) bring real-time object detection to practice.
-> - **2017**: "Attention Is All You Need" introduces the Transformer for NLP, laying the architectural foundation later adopted by computer vision.
-> - **2020~2021**: Vision Transformer (ViT) popularizes patch-token processing and DETR brings Transformers to detection, while Swin Transformer reports gains over contemporary baselines across major vision benchmarks.
-> - **2022~**: ConvNeXt shows modernized CNNs remain competitive, Segment Anything (SAM) turns segmentation into a foundation model, and Spatial AI—depth estimation and 3D scene understanding—becomes the next frontier.
-> - **Recent direction**: rather than training separate task-specific models, robotics perception increasingly builds on general-purpose **Vision Foundation Models**—such as reusing DINOv2 features across detection, segmentation, and depth—the focus of Ch.11.
+> - **2012**: AlexNet won the ILSVRC 2012 classification challenge with a top-5 error rate of 15.3%, well ahead of second place (26.2%), accelerating the shift from hand-crafted features to learned features.
+> - **2014–2016**: VGGNet, GoogLeNet, and ResNet appeared. ResNet (CVPR 2016) trained a 152-layer network using residual connections. Faster R-CNN (2015) and YOLO (CVPR 2016) sped up object detection.
+> - **2017**: "Attention Is All You Need" introduced the Transformer, initially for machine translation.
+> - **2020–2021**: DETR (2020) applied Transformers to object detection. ViT (ICLR 2021) processed images as patch sequences. The original Swin Transformer (2021) paper reported higher scores than comparison models on COCO and ADE20K at the time.
+> - **2022–2023**: ConvNeXt (2022) showed that CNNs can achieve performance comparable to ViTs. Segment Anything (SAM, 2023) segments prompt-indicated objects regardless of category. The DINOv2 (arXiv 2023, TMLR 2024) paper evaluated frozen backbones on depth estimation in addition to classification and semantic segmentation (§10.9).

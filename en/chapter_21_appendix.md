@@ -1,10 +1,18 @@
 # Ch.21 — Appendix
 
-This appendix is a quick-reference toolkit for day-to-day research and engineering. Keep it handy when you run into an unfamiliar acronym (A), a practical question about starting out (B), a broken build or CUDA error (C), pre-project setup checks (D), or your first week in a new lab (E).
+Turn straight to the section you need whenever research or engineering hits a snag.
+
+- **Glossary (A)**: unfamiliar acronyms and concepts
+- **FAQ (B)**: starter questions
+- **Troubleshooting (C)**: broken builds and CUDA errors
+- **Checklists (D)**: setup verification
+- **First-Week Guide (E)**: onboarding steps
+
+For the lab's active research directions, see Ch.18.
 
 ## A. Glossary
 
-Robotics and Spatial AI papers move quickly across geometry, deep learning, and systems engineering. Use the tables and definitions below whenever an acronym or core concept needs a quick refresher.
+Robotics and Spatial AI papers are packed with acronyms and specialized terms. Use the tables and definitions below whenever an expression in a paper or seminar needs a quick refresher.
 
 ### A.1 Abbreviations
 
@@ -51,35 +59,35 @@ Beyond abbreviations, the concepts below carry specific geometric or learning me
 
 **Loop Closure**: Correcting accumulated drift by recognizing a previously visited place. When the robot realizes it has returned to a known spot, it aligns the current map with the earlier visit and distributes the accumulated error across the trajectory.
 
-**Drift**: The gradual accumulation of small estimation errors over time or distance. Walk 100 m at a 1 m stride with 1 cm of error per step: if every error points in the same direction, you end up 100 cm off target; if the errors are uncorrelated across steps, the error grows with the square root of the step count, leaving roughly 10 cm of drift.
+**Drift**: The gradual accumulation of small estimation errors over time or distance. Suppose you walk 100 m at a 1 m stride with 1 cm of error per step. If every error points in the same direction, you end up 100 cm off target. Even when errors are uncorrelated across steps, total drift grows with the square root of the step count, leaving roughly 10 cm of error.
 
 **Reprojection Error**: The pixel distance between where a known 3D point is predicted to project onto an image plane and where it is actually observed. Minimizing reprojection error is the objective behind bundle adjustment.
 
 **Feature Descriptor**: A numerical vector summarizing the local appearance around a keypoint. Comparing descriptor distances lets algorithms match the same physical 3D point across two images.
 
-**Homography**: A 2D projective transformation relating two views of the same planar surface—used, for instance, to align two photos of a tabletop or building facade taken from different angles.
+**Homography**: A 2D projective transformation relating two views of the same planar surface. It aligns, for instance, two photos of a tabletop or building facade taken from different angles.
 
-**Essential Matrix**: The 3×3 matrix encoding the epipolar geometry between two calibrated cameras, carrying 5 DoF (3 for relative rotation and 2 for translation direction up to scale).
+**Essential Matrix**: The matrix encoding the epipolar geometry between two calibrated cameras, carrying 5 DoF (3 for relative rotation and 2 for translation direction up to scale).
 
-**Fundamental Matrix**: The 3×3 matrix encoding the epipolar geometry between two uncalibrated cameras directly in pixel coordinates, carrying 7 DoF.
+**Fundamental Matrix**: The matrix encoding the epipolar geometry between two uncalibrated cameras directly in pixel coordinates, carrying 7 DoF.
 
 **Epipole**: The image point where one camera's optical center projects onto the other camera's image plane.
 
-**Zero-shot**: Performing a new task with no task-specific training examples—such as querying a model for *"cat"* when *"cat"* never appeared in fine-tuning labels.
+**Zero-shot**: Performing a new task without task-specific training examples. For example, a model responds directly to *"cat"* even though *"cat"* never appeared in fine-tuning labels.
 
-**Few-shot**: Adapting to a new task from only a handful of examples, typically 3–5 labeled instances.
+**Few-shot**: A learning or inference approach that adapts a model to a new task from only a handful of examples.
 
 **Fine-tuning**: Adapting a pretrained model to a specific downstream task or dataset by continuing training with your own data.
 
 **Domain Adaptation**: Bridging a distribution shift between a source domain and a target domain, such as transferring a policy trained in simulation to a physical environment.
 
-**Sim-to-Real**: Transferring models or policies learned in a simulator onto physical hardware—the canonical domain-adaptation challenge in robotics.
+**Sim-to-Real**: Transferring perception models or control policies learned in a physics simulator onto physical robot hardware. [Zhao et al. (2020)](https://arxiv.org/abs/2009.13303) survey Domain Randomization and Domain Adaptation as the core methodologies for Sim-to-Real.
 
-**Gaussian Splatting**: A method that represents a 3D scene as millions of anisotropic 3D Gaussians rendered via fast rasterization, offering much faster rendering and easier editing than NeRF.
+**Gaussian Splatting**: A technique that represents a 3D scene as a collection of many 3D Gaussians (primitives). It renders much faster than NeRF-based methods, and because it uses explicit particles, cutting out or editing parts of the scene is also easier.
 
-**Factor Graph**: A bipartite graph encoding probabilistic constraints (factors) between state variables—the standard mathematical representation behind modern SLAM optimization.
+**Factor Graph**: A bipartite graph modeling constraints between state variables to be estimated and sensor measurements. Most nonlinear optimization problems in modern SLAM are formulated and solved in this graph form.
 
-**Knowledge Distillation**: Training a compact student model to reproduce the outputs or internal representations of a larger teacher model.
+**Knowledge Distillation**: A model-compression technique that speeds up inference with minimal performance loss by training a compact student model to mimic the outputs or intermediate representations of a larger teacher model.
 
 ## B. Frequently Asked Questions (FAQ)
 
@@ -87,7 +95,7 @@ These questions come up repeatedly when students start out in a Spatial AI or ro
 
 **Q: Should I learn Python or C++ first?**
 
-A: Start with whichever language the lab codebase you need to run uses first. C++ dominates SLAM, ROS packages, and real-time control loops, so you will need enough fluency to read, build, and modify existing lab code. Python drives most deep-learning training scripts and data preprocessing pipelines. AI coding agents can accelerate writing in either language, but you still need to read existing code and verify what it actually does.
+A: Start with whichever language the lab codebase you need to run uses first. C++ dominates SLAM, ROS packages, and real-time control loops, so you will need enough fluency to read, build, and modify existing lab code. Python drives most deep-learning training scripts, data preprocessing pipelines, and visualization. AI coding agents can accelerate writing in either language, but you still need to read existing code and verify what it actually does.
 
 **Q: Can I do research without a GPU?**
 
@@ -95,88 +103,96 @@ A: Small prototypes and classical geometry experiments run fine on a CPU, though
 
 **Q: Should I learn ROS1 or ROS2?**
 
-A: If you are starting from scratch, go straight to ROS2—official support for ROS1 reached end-of-life (EOL) in 2025. The main exception is if a legacy package your project depends on exists only in ROS1; in that case, learn what you need for ROS1 first, and you will find that picking up ROS2 afterward is straightforward.
+A: If you are starting from scratch, go straight to ROS2. Official support for ROS1 reached end-of-life (EOL) in 2025. The main exception is when a legacy package or hardware driver your project depends on exists only in ROS1. In that case, learn what you need for ROS1 first; picking up ROS2 afterward is straightforward because core concepts such as nodes, topics, and services stay the same.
 
 **Q: Where do I find papers?**
 
-A: Start with [arXiv](https://arxiv.org/) for free preprints and [Google Scholar](https://scholar.google.com/) for citation tracking and literature search. When you also want public code, look for the repository link inside the paper or check [Hugging Face Papers](https://huggingface.co/papers/trending) (Papers With Code shut down in 2025). To browse proceedings by conference, [CVPR Open Access](https://openaccess.thecvf.com/) and [IEEE Xplore](https://ieeexplore.ieee.org/) are reliable starting points.
+A: Start with [arXiv](https://arxiv.org/) for free preprints and [Google Scholar](https://scholar.google.com/) for citation tracking and literature search. When you also want public code, look for the repository link inside the paper or check [Hugging Face Papers](https://huggingface.co/papers/trending). Papers With Code, which long aggregated code and benchmark links, shut down in 2025. To browse proceedings by conference, [CVF Open Access](https://openaccess.thecvf.com/) and [IEEE Xplore](https://ieeexplore.ieee.org/) are reliable starting points.
 
 **Q: Where should I start to study SLAM?**
 
-A: Work through Cyrill Stachniss's [YouTube SLAM lectures](https://www.youtube.com/playlist?list=PLgnQpQtFTOGQrZ4O5QzbIHgl3b1JHimN_) alongside reading the ORB-SLAM3 codebase. Going through Ch.9 (camera models) and Ch.14 (visual odometry) of this guide beforehand makes the lectures much easier to follow.
+A: Work through Cyrill Stachniss's [YouTube SLAM lectures](https://www.youtube.com/playlist?list=PLgnQpQtFTOGQrZ4O5QzbIHgl3b1JHimN_) alongside reading the ORB-SLAM3 codebase. Going through Ch.9 (camera models) and Ch.14 (SLAM basics) of this guide beforehand makes the lectures much easier to follow.
 
 **Q: How do I find research ideas?**
 
-A: Read the Limitations and Future Work sections of recent conference papers to spot unsolved bottlenecks. Another productive angle is bridging two subfields that have not yet been cleanly unified—though combining two buzzwords by name alone does not make an idea novel. Several papers on *"3D Gaussian Splatting + Semantic SLAM"* already exist, and Ch.18 of this guide also discusses Gaussian maps carrying semantic features. Survey prior work carefully first, then look for the specific gap that remains open.
+A: Read the Limitations and Future Work sections of recent conference papers closely. Starting from bottlenecks the authors themselves flag or leave as future work often leads straight to a concrete research problem.
+
+Bridging two subfields that have not yet been cleanly connected is another productive angle. Even so, before jumping straight into implementation when an idea strikes, search thoroughly to check whether prior work already covers that combination. Several papers on *"3D Gaussian Splatting + Semantic SLAM"* already exist, and Ch.18 of this guide also discusses Gaussian maps carrying semantic features. Only after mapping out what has already been done can you target the gap that remains open.
 
 **Q: Which GPU should I buy?**
 
-A: Begin by measuring whether your target model, optimizer state, activations, and batch size actually fit in **VRAM** under your intended training or inference setup. After VRAM capacity, weigh precision support, memory bandwidth, power draw, framework compatibility, and an actual benchmark on your workload. The tables below group candidates by memory tier rather than ranking them for purchase.
+A: Before comparing model names or spec sheets, run your target model under your intended training or inference setup. First measure whether the model weights, optimizer state, activations, and batch size actually fit in VRAM. After VRAM capacity, weigh precision support, memory bandwidth, power draw, framework compatibility, and an actual benchmark on your workload. The tables below group candidates by memory tier rather than ranking them for purchase.
 
 **Personal (desktop)**
 
 | VRAM | Example cards | Role to evaluate | Check before buying |
 |------|---------------|------------------|---------------------|
-| 8GB | RTX 4060, RTX 5060 Ti 8GB | Small-CNN training, inference with a limited batch | Peak memory of the intended model; VFM fine-tuning may not fit |
+| 8GB | RTX 4060, RTX 5060 Ti 8GB | Training small CNNs, inference with a limited batch size | Peak memory of the intended model; VFM fine-tuning may not fit |
 | 12GB | RTX 3060 12GB, RTX 4070 | Mid-sized inference and training experiments | Generation-specific runtime and used-card condition |
 | 16GB | RTX 5060 Ti 16GB, RTX 4070 Ti Super | Larger batches, VFM inference, mid-scale training | Model-specific activation and optimizer memory |
-| 24GB | RTX 3090, RTX 4090 | Training that fits within 24GB, 3DGS and VLA experiments | Power, cooling, used warranty, and runtime differences |
+| 24GB | RTX 3090, RTX 4090 | Training that fits within 24GB, 3DGS and VLA experiments | Power, cooling, used warranty, and runtime differences between the 3090 and 4090 |
 | 32GB | RTX 5090 | Local experiments that exceed 24GB | Power, case, PSU, and software support |
 
 **Server/lab (data center)**
 
 | GPU memory | Card | Characteristics | Official specifications |
 |------------|------|-----------------|-------------------------|
-| 16/32GB | V100 SXM2 | First-generation Tensor Cores; no TF32 or BF16 | [V100 data center GPU](https://www.nvidia.com/en-us/data-center/v100/) |
+| 16/32GB | V100 SXM2 | First-generation Tensor Cores; no TF32 or BF16 | [V100 datasheet](https://images.nvidia.com/content/technologies/volta/pdf/tesla-volta-v100-datasheet.pdf) |
 | 24GB | A10 | PCIe inference and graphics family | [A10 datasheet](https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/a10/pdf/a10-datasheet.pdf) |
 | 40/80GB | A100 | TF32, BF16, MIG, PCIe/SXM variants | [A100 specifications](https://www.nvidia.com/en-us/data-center/a100/) |
 | 80GB | H100 SXM | Hopper, Transformer Engine, NVLink | [H100 specifications](https://www.nvidia.com/en-us/data-center/h100/) |
 | 141GB | H200 SXM | 141GB HBM3e and 4.8TB/s memory bandwidth | [H200 specifications](https://www.nvidia.com/en-us/data-center/h200/) |
 | 180GB | B200 | Blackwell and 180GB HBM3e; delivered in server configurations | [DGX B200 specifications](https://www.nvidia.com/en-us/data-center/dgx-b200/) |
 
-Keep in mind that TFLOPS measures theoretical peak floating-point throughput at a stated precision, not real-world training speed. While FP32 is the standard 32-bit format, TF32, BF16, FP16, and FP8 make different trade-offs between numerical range and precision to accelerate tensor operations. When comparing spec sheets, separate precision modes, CUDA cores from Tensor Cores, dense from structured-sparsity figures, and PCIe from SXM variants. Two GPUs with identical peak TFLOPS can still train at very different speeds depending on memory bandwidth, kernel support, batch size, and data loading. Even `torch.amp` speedups vary by model and architecture, so test candidates with a short run of the exact repository, batch size, and precision you intend to use.
+When reading GPU spec sheets, check which precisions are supported across FP32, TF32, BF16, FP16, and FP8. Also distinguish CUDA core and Tensor Core configurations, dense versus structured-sparsity figures, and PCIe versus SXM form factors. Even when theoretical peak TFLOPS match on paper, actual training time depends heavily on memory bandwidth, kernel efficiency, batch size, and data loading speed. Speedups and memory savings from `torch.amp` vary by model and hardware as well. Before deciding, run a short benchmark on each candidate with the exact same repository, batch size, and precision.
 
 **Notes**:
-- For GPUs sold in both 8GB and 16GB variants (such as the RTX 5060 Ti), estimate the peak VRAM of your model and batch beforehand—8GB quickly becomes restrictive for local VFM experiments.
+- For GPUs sold in both 8GB and 16GB variants (such as the RTX 5060 Ti), estimate the peak VRAM of your model and batch beforehand; an 8GB card quickly becomes restrictive for local VFM experiments.
 - If you are considering an AMD GPU, confirm ROCm support across every framework and library you rely on; CUDA-only dependencies add non-trivial porting work.
-- When your lab already provides A100 or H100 nodes, a personal desktop GPU is mainly useful for interactive debugging and prototyping—check server capacity and queue availability before spending your budget.
+- When your lab already provides A100 or H100 nodes, a personal desktop GPU is mainly useful for interactive debugging and prototyping. Check server capacity and queue availability before spending your budget.
 - A used RTX 3090 offers an economical 24GB option, though pricing, warranty, and thermal wear vary widely; verify rated power draw along with your PSU and case clearance.
-- Cloud GPU and Colab pricing, assigned hardware, and usage quotas shift frequently. Renting an instance briefly to benchmark your real workload before buying hardware is smart—just confirm current rates and quotas directly on the provider page.
+- Cloud GPU and Colab pricing, assigned hardware, and usage quotas shift frequently. Before buying hardware or committing to a long-term plan, benchmark your real workload on a rented GPU, and confirm current rates and quotas directly on the provider page.
 
 **Q: How many papers should I read per day?**
 
-A: Reading depth and purpose matter far more than hitting a daily quota. Early on, working carefully through one paper per week using the three-pass method in §20.4 builds far stronger instincts than skimming dozens. Over time, reading just the abstract becomes enough to classify a paper's type and relevance. How deeply you read also depends on context: preparing for a lab seminar requires a different level of detail than dissecting a paper to modify its code for your own research.
+A: There is no fixed daily quota; adjust reading depth to match your purpose. When starting out, work carefully through even one paper per week using Keshav's three-pass method from §20.4.
+
+Over time, reading just the abstract becomes enough to judge what kind of paper it is and how closely it connects to your work. How deeply you read also depends on context: preparing for a lab seminar requires a different level of detail than dissecting a baseline to modify its code for your own research.
 
 **Q: I am not good at coding — can I still do research?**
 
-A: Coding agents like Claude and Copilot can rapidly scaffold tasks such as *"write a KITTI dataset loader"* or *"add wandb logging to this training loop,"* cutting down boilerplate typing—though you still have to inspect every line they produce.
+A: Coding agents like Claude and Copilot can rapidly scaffold tasks such as *"write a KITTI dataset loader"* or *"add wandb logging to this training loop,"* cutting down boilerplate typing. Still, you must inspect every line they produce.
 
 Reviewing generated code requires domain judgment. An agent may miss why a DataLoader bottlenecks with `num_workers=0`, why training loss collapses to NaN, or where a coordinate convention is inverted inside SLAM code (see Ch.14). Always run the code on known inputs and cross-check it against trusted reference implementations before accepting it.
 
-Reading well-engineered open-source codebases such as ORB-SLAM3, Ultralytics, and HuggingFace Transformers—and tracing why they are structured the way they are—is one of the best ways to sharpen that review instinct.
+Reading well-engineered open-source codebases such as ORB-SLAM3, Ultralytics, and HuggingFace Transformers also pays off. Tracing why each module is structured the way it is naturally sharpens your eye for code review.
 
 **Q: How do I prepare a conference presentation?**
 
-A: Conference talks generally fall into **oral presentations** and **poster presentations**. Because session lengths, poster board dimensions, and presentation languages vary by conference, always follow the venue's official presenter guidelines first.
+A: Conference talks generally fall into oral presentations and poster presentations. Because session lengths, poster board dimensions, and presentation languages vary by conference, always follow the venue's official presenter guidelines first.
 
-- **Poster**: A0 is a common format, though you should confirm the exact dimensions in the presenter guide. Favor large figures and crisp visual takeaways over dense paragraphs so passersby can grasp the problem and main result in seconds, and rehearse your walk-through with labmates beforehand.
-- **Oral**: Fifteen to twenty minutes is a typical slot, not a universal rule—plan strictly around your assigned time limit. Size your slide deck to that budget, keep one clear message per slide, and prepare backup demo videos or appendix slides for likely Q&A points.
+- **Poster**: A0 portrait is a common format, though check first whether the conference specifies its own size and orientation. Favor large figures and crisp visual takeaways over dense paragraphs so passersby can grasp the problem and main result in seconds, and rehearse your walk-through with labmates beforehand.
+- **Oral**: Fifteen to twenty minutes is a typical slot, though verify your session's exact time limit and plan around it. Size your slide deck to that budget, keep one clear message per slide, and prepare backup demo videos or appendix slides for likely Q&A points.
 - **For both**: Confirm the presentation language early, then rehearse from a written script while focusing on pacing, clarity, and timing rather than word-for-word memorization.
 
 **Q: Reading English papers is too hard — what do I do?**
 
 A: It gets noticeably easier once domain familiarity builds up alongside reading mileage. A few practical habits speed up that curve:
 
-- **Map the structure first**: Many empirical papers follow Introduction → Related Work → Method → Experiments → Conclusion, though contributions can also center on problem formulation, datasets, evaluation protocols, or analysis. Scan the title and section headings first to see the paper's real outline.
-- **Learn recurring phrasing early**: Terms like *"ablation study"*, *"state-of-the-art"*, and *"we empirically show"* appear in nearly every paper. How quickly they feel natural varies with your background and subfield, so give yourself a few weeks of steady reading.
+- **Map the structure first**: Many empirical papers follow Introduction → Related Work → Method → Experiments → Conclusion. Still, contributions can also center on problem formulation, datasets, evaluation protocols, or analysis. Scan the title and section headings first to see the paper's real outline.
+- **Learn recurring phrasing early**: Phrases such as *"ablation study"*, *"state-of-the-art"*, and *"we empirically show"* recur in paper after paper. Cataloging them carefully across your first few papers noticeably cuts down unfamiliar phrasing later on.
 - **Use translation tools without guilt**: Leaning on DeepL or Google Translate for tricky sentences is completely fine; just avoid reading *only* the translation if you want your English fluency to grow. Follow a loop of *"original English → check translation → reread the original."*
 - **Highlight as you read**: Marking key claims in your PDF reader makes revisiting papers weeks later effortless. Use whichever viewer feels comfortable, such as Adobe Acrobat or Zotero's built-in reader.
 
 ## C. Troubleshooting Guide
 
-Keep these quick fixes nearby when package managers, SSH keys, CUDA runtimes, ROS2 graphs, or Docker containers stall an experiment.
+When running experiment code, environment setup and dependency conflicts block progress more often than the algorithm itself. Below are symptom-by-symptom fixes for the Ubuntu system commands, CUDA/PyTorch, ROS2, Docker, OpenCV, and C++ build errors most commonly encountered in the lab.
+
+### C.0 Ubuntu System Commands
 
 **Frequently used apt commands**
+
+These core commands cover installing packages and recovering from broken dependencies on Ubuntu.
 
 ```bash
 sudo apt update                  # refresh the package list
@@ -190,22 +206,11 @@ apt search <keyword>             # search for a package
 sudo apt --fix-broken install    # recover from broken dependencies
 ```
 
-(Reference: [Jinyong Jeong's blog](https://jinyongjeong.github.io/2016/06/07/Ubuntu_apt_get_commend/))
+Reference: [Jinyong Jeong's blog](https://jinyongjeong.github.io/2016/06/07/Ubuntu_apt_get_commend/).
 
 **SSH key setup (server access without a password)**
 
-```bash
-# Generate a key (hit Enter repeatedly to accept defaults)
-ssh-keygen -t ed25519
-
-# Copy the public key to the server
-ssh-copy-id user@server_ip
-
-# Connect without a password afterward
-ssh user@server_ip
-```
-
-Adding that same public key (`~/.ssh/id_ed25519.pub`) to your GitHub account also eliminates password prompts on `git push` for SSH remotes (`git@github.com:...`). Note that repositories cloned over HTTPS rely on personal access tokens or a credential helper instead, so this SSH key does not apply to HTTPS remotes. (Reference: [Jinyong Jeong's blog](https://jinyongjeong.github.io/2016/06/02/SSH_keygen_setting/))
+Generate your public key (`~/.ssh/id_ed25519.pub`) using the steps in Ch.16 §16.4.2. Register it with your GitHub account to push over SSH remotes (`git@github.com:...`) without entering a password. Repositories cloned over HTTPS authenticate with a personal access token or a credential helper instead. Reference: [Jinyong Jeong's blog](https://jinyongjeong.github.io/2016/06/02/SSH_keygen_setting/).
 
 **CPU performance mode setup (for experiments)**
 
@@ -224,13 +229,15 @@ echo 'GOVERNOR="performance"' | sudo tee /etc/default/cpufrequtils
 sudo systemctl restart cpufrequtils
 ```
 
-On laptops, performance mode drains the battery quickly, so enable it only when plugged into AC power. (Reference: [Jinyong Jeong's blog](https://jinyongjeong.github.io/2020/02/04/Ubuntu_cpu_freq_change/))
+On laptops, performance mode drains the battery quickly, so enable it only when plugged into AC power. Reference: [Jinyong Jeong's blog](https://jinyongjeong.github.io/2020/02/04/Ubuntu_cpu_freq_change/).
 
 ### C.1 CUDA / PyTorch
 
+Out-of-memory errors and CUDA version mismatches are among the first errors you hit in deep-learning experiments.
+
 **Problem**: `CUDA out of memory`
 
-**Solution**: Lower batch size first, clear cached allocations if needed, or combine gradient accumulation with automatic mixed precision (AMP):
+**Solution**: Lower the batch size first, clear the cache, and then combine gradient accumulation with mixed precision (`torch.autocast`):
 
 ```python
 import torch
@@ -268,7 +275,7 @@ Memory savings and speedups from AMP depend on the model, GPU generation, and sp
 
 **Problem**: `CUDA version mismatch` (mostly when building CUDA extensions yourself)
 
-**Solution**:
+**Solution**: Check both the system `nvcc` version and the CUDA runtime version recognized by PyTorch.
 
 ```bash
 # Check the installed CUDA version
@@ -281,12 +288,12 @@ python -c "import torch; print(torch.version.cuda)"
 # runtime, so if the driver supports that runtime, leave the install alone.
 # The exception is building CUDA extensions yourself: then the major versions of
 # nvcc and torch.version.cuda must match, and only then should you reinstall.
-pip install torch --index-url https://download.pytorch.org/whl/cu121
+pip install torch --index-url https://download.pytorch.org/whl/cu126
 ```
 
 **Problem**: `RuntimeError: CUDA error: device-side assert triggered`
 
-**Solution**: This error typically happens when a class index or tensor index falls out of range. Switching briefly to CPU often surfaces a clearer traceback; alternatively, setting `CUDA_LAUNCH_BLOCKING=1` forces synchronous kernel execution on the GPU so the stack trace points directly to the offending operation:
+**Solution**: This error typically happens when a class index or tensor index falls out of range. Switching briefly to CPU often surfaces a clearer traceback. Alternatively, set `CUDA_LAUNCH_BLOCKING=1` to force synchronous kernel execution on the GPU so the stack trace points directly to the offending operation:
 
 ```bash
 CUDA_LAUNCH_BLOCKING=1 python train.py
@@ -294,9 +301,11 @@ CUDA_LAUNCH_BLOCKING=1 python train.py
 
 ### C.2 ROS
 
+In ROS2, missing workspace environment variables or mismatched communication settings between nodes often cause data streams to drop silently.
+
 **Problem**: `Package not found`
 
-**Solution**:
+**Solution**: First check whether you have sourced `setup.bash` from the built workspace in your current shell.
 
 ```bash
 # Check that the workspace is sourced
@@ -311,19 +320,19 @@ echo "source ~/ros2_ws/install/setup.bash" >> ~/.bashrc
 
 **Problem**: `TF tree not connected`
 
-**Solution**:
+**Solution**: Visualize the TF tree to locate the disconnected link, and publish a static transform if a fixed transform is missing.
 
 ```bash
 # Check the TF tree
 ros2 run tf2_tools view_frames
 
-# Add a static transform (example)
-ros2 run tf2_ros static_transform_publisher 0 0 0 0 0 0 base_link camera_link
+# Add a static transform (example); omitted pose arguments default to 0
+ros2 run tf2_ros static_transform_publisher --frame-id base_link --child-frame-id camera_link
 ```
 
 **Problem**: `Topic not published` / data is not coming in
 
-**Solution**:
+**Solution**: Check whether the topic is active and receiving messages, then inspect for QoS mismatches, a frequent cause in ROS2.
 
 ```bash
 # List currently active topics
@@ -338,9 +347,11 @@ ros2 topic info /camera/image_raw -v
 
 ### C.3 Docker
 
+Container permissions, GUI forwarding, and GPU passthrough are the main hurdles when running Docker on a lab machine.
+
 **Problem**: `Permission denied`
 
-**Solution**:
+**Solution**: Add the current user to the `docker` group and start a new login session.
 
 ```bash
 # Add the user to the docker group
@@ -350,7 +361,7 @@ sudo usermod -aG docker $USER
 
 **Problem**: GUI programs do not run
 
-**Solution**:
+**Solution**: Forward the host's X11 socket and `DISPLAY` environment variable into the container so GUI windows can open.
 
 ```bash
 # X11 forwarding
@@ -360,28 +371,15 @@ docker run -it --env DISPLAY=$DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix ...
 
 **Problem**: GPU not detected inside Docker
 
-**Solution**:
-
-```bash
-# Install nvidia-container-toolkit — register the NVIDIA apt repository and key first, or the package will not be found
-curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | \
-  sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
-curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | \
-  sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
-  sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
-sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
-sudo nvidia-ctk runtime configure --runtime=docker   # Register the hook with the Docker runtime
-sudo systemctl restart docker
-
-# Run with the GPU option added
-docker run --gpus all -it nvidia/cuda:12.1.0-base-ubuntu22.04 nvidia-smi
-```
+**Solution**: Install `nvidia-container-toolkit` and register it with the Docker runtime following Ch.16 §16.3.3, then pass `--gpus all` when launching the container.
 
 ### C.4 OpenCV
 
+OpenCV often breaks at runtime or build time due to missing GUI backends in pip wheels or path conflicts with ROS's `cv_bridge`.
+
 **Problem**: `cv2.imshow() not working`
 
-**Solution**:
+**Solution**: If the headless package (which omits GUI backends) is installed, remove it and install the standard package.
 
 ```bash
 # Remove the headless OpenCV build and reinstall
@@ -391,7 +389,7 @@ pip install opencv-python
 
 **Problem**: OpenCV conflicts with ROS's cv_bridge
 
-**Solution**:
+**Solution**: Running `colcon build` while a conda or venv Python environment is active can mix up the OpenCV and Python paths `cv_bridge` resolves. Specify the system Python executable explicitly when building:
 
 ```bash
 # When ROS's cv_bridge references the system OpenCV,
@@ -403,22 +401,29 @@ colcon build --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
 
 ### C.5 Build/compile
 
+When compiling C++ SLAM codebases from source, version mismatches in system-wide libraries such as OpenCV or Eigen frequently stop the build.
+
 **Problem**: ORB-SLAM3 build error (OpenCV version conflict)
 
-**Solution**:
+**Solution**: Align the OpenCV version in `CMakeLists.txt` with OpenCV 4.x, and use the prerequisite script inside the Pangolin repository when building Pangolin.
 
 ```bash
 # Some APIs changed in OpenCV 4.x
-# Check the OpenCV version in CMakeLists.txt
-find_package(OpenCV 4 REQUIRED)
+# Check the OpenCV version in CMakeLists.txt:
+#   find_package(OpenCV 4 REQUIRED)
 
-# On Pangolin build errors
-sudo apt-get install libglew-dev libpython2.7-dev
+# On Pangolin build errors: install dependencies with the script in the repository
+# (libpython2.7-dev is no longer available on Ubuntu 24.04+)
+git clone --recursive https://github.com/stevenlovegrove/Pangolin.git
+cd Pangolin
+./scripts/install_prerequisites.sh recommended
+cmake -B build
+cmake --build build
 ```
 
 **Problem**: Eigen version errors
 
-**Solution**:
+**Solution**: Check the installed Eigen3 version on the system, and install the official development package if it is missing.
 
 ```bash
 # Check the system Eigen version
@@ -430,17 +435,18 @@ sudo apt-get install libeigen3-dev
 
 ## D. Checklist: Things to Confirm Before Starting Research
 
-Run through these four checklists before diving into your first real experiment so environment mismatches do not derail you mid-week.
+After setting up a new server or research workstation, work through these four checklists before starting real experiments so nothing essential is missing.
 
 ### D.1 Environment setup
 
-- [ ] Ubuntu installed (22.04 LTS recommended)
+- [ ] Ubuntu installed: match the ROS2 distribution you plan to use (see Ch.15 §15.1.1 and Ch.16 §16.2.1)
 - [ ] NVIDIA driver installed (verify with `nvidia-smi`)
 - [ ] CUDA toolkit installed (verify with `nvcc --version`)
-- [ ] cuDNN installed (verify a system install via `cudnn_version.h`; `torch.backends.cudnn.version()` reports the cuDNN version bundled with PyTorch)
+- [ ] cuDNN installed (verify a system install via `cudnn_version.h`)
+  - Note: `torch.backends.cudnn.version()` reports the cuDNN version bundled with PyTorch.
 - [ ] Conda or venv environment configured
 - [ ] PyTorch GPU execution verified (`torch.cuda.is_available()`)
-- [ ] ROS2 installed if needed (Humble on Ubuntu 22.04, Jazzy on 24.04)
+- [ ] ROS2 installed if needed: Humble on Ubuntu 22.04, Jazzy on 24.04, Lyrical on Ubuntu 26.04
 - [ ] Git identity configured (`git config --global user.name/email`)
 - [ ] Docker installed (optional, though strongly recommended for reproducibility)
 - [ ] VS Code and core extensions installed (Python, Remote-SSH, Jupyter)
@@ -455,7 +461,10 @@ Run through these four checklists before diving into your first real experiment 
 
 ### D.3 Research tools
 
-For paper-reading tools (note templates and citation workflows), see [Research Notes Ch.15](../../research-notes/guide.html#chapter-15); for manuscript-writing tools, see [Research Notes Part 2](../../research-notes/guide.html#chapter-16); and for conference preparation, see [Research Notes Ch.34](../../research-notes/guide.html#chapter-34) *(Korean only)*. Sections 20.4 and 20.7 cover tools and learning paths tailored specifically to Spatial AI.
+- **Paper-reading tools** (note templates and citation workflows): [Research Notes Ch.15](../../research-notes/guide.html#chapter-15) *(Korean only)*
+- **Manuscript-writing tools**: [Research Notes Part 2](../../research-notes/guide.html#chapter-16) *(Korean only)*
+- **Conference preparation**: [Research Notes Ch.34](../../research-notes/guide.html#chapter-34) *(Korean only)*
+- **Tools and learning paths tailored to Spatial AI**: Sections 20.4 and 20.7 of this guide
 
 ### D.4 Dataset preparation
 
@@ -466,9 +475,11 @@ For paper-reading tools (note templates and citation workflows), see [Research N
 
 ## E. First-Week Survival Guide
 
-Your first week in a new lab calls for a focused checklist: get your accounts and compute environment working, then locate the codebase, datasets, and documentation tied to your research area. The Day 1–7 schedule below is an example—reorder it around account provisioning, hardware access, and your lab's onboarding routine.
+In your first week in a lab, you do not need to understand every paper or run a complete experiment pipeline. Your real goal is to get your accounts and compute environment working and locate the codebase, datasets, and documentation you will work with. The Day 1–7 schedule below is a typical example, so adjust the order flexibly around account provisioning, hardware access, and your lab's onboarding routine.
 
 ### Day 1–2: Build the environment
+
+Focus the first two days on connecting to the lab infrastructure and getting your core development tools in place.
 
 ```
 [ ] Get a lab server account (ask the admin)
@@ -480,9 +491,11 @@ Your first week in a new lab calls for a focused checklist: get your accounts an
 [ ] Join the Slack/Discord channel
 ```
 
-> **Tip**: Whenever you ask a senior lab member for help with server setup, include the exact command you ran, what you expected to happen, and the full output or error you got. That context lets them pinpoint the issue in seconds.
+> **Tip**: When you get stuck on server setup, avoid spending days wrestling with it alone; share the command you ran, what you expected, and the actual output with a senior lab member. Giving them those details narrows down the problem much faster.
 
 ### Day 3–4: Get to know the existing code
+
+Once the environment is ready, download and run the codebase and data your lab actively uses.
 
 ```
 [ ] Clone the lab's existing code/project repositories
@@ -492,34 +505,34 @@ Your first week in a new lab calls for a focused checklist: get your accounts an
 [ ] Run a simple demo
 ```
 
-> **Tip**: Code rarely runs cleanly on the first try because environments, file paths, and library versions differ across machines. Read the error message carefully and check the official documentation or issue tracker before tearing down and reinstalling your setup.
+> **Tip**: Someone else's code rarely runs cleanly on the first try. Rather than panicking, check environment variables, data paths, and package version differences first, and search the official documentation and GitHub issues using the error message.
 
 ### Day 5: Start reading papers
 
-[Grad Notes Ch.4](../../grad-notes/guide.html#chapter-4) covers how to ask for a first paper recommendation and talk productively with labmates, while [Grad Notes Ch.7](../../grad-notes/guide.html#chapter-7) walks through finding your research footing during the first week *(Korean only)*.
+Once you have seen the code run, start reading the papers behind it. [Grad Notes Ch.4](../../grad-notes/guide.html#chapter-4) covers how to ask for a first paper recommendation and talk productively with labmates. For finding your research footing during the first week, see [Grad Notes Ch.7](../../grad-notes/guide.html#chapter-7) *(Korean only)*.
 
-> **Tip**: Not understanding a paper on your first pass is completely normal. In week one, simply walking away able to answer *"What problem is this paper trying to solve?"* is already a win.
+> **Tip**: Not understanding a paper on the first try is completely normal. In week one, you do not need to prove every equation; coming away able to answer *"What problem is this paper trying to solve?"* is enough.
 
 ### Day 6–7: Get the research direction
 
-Read Ch.18 and group your lab's recent papers and active projects by research theme, noting where each connects to the work of senior lab members.
+Wrapping up the first week means grasping the lab's bigger picture. Read Ch.18 on research directions, and organize your lab's recent papers and active projects by theme. Marking where they overlap with senior lab members' topics also clarifies at a glance whom to ask about what.
 
 ### Things you do not need to do in the first week
 
-- Understand every equation in a paper—fluency comes with repetition.
-- Master the entire research frontier—pick up trends gradually.
-- Write everything from scratch—start by reading and modifying working code.
-- Configure a GPU server from zero—reuse an environment file, Docker image, or setup guide the lab has already verified.
-- Arrive with a polished research proposal—learn the lab's core problems and tools first.
+To avoid burning out under unrealistic expectations early on, keep in mind what you do not need to force yourself to accomplish in week one.
+
+- Understand every equation in a paper: that fluency comes naturally as background knowledge builds.
+- Track every latest research trend: rather than skimming everything at once, start from your own topic and broaden gradually.
+- Write all code from scratch: start by running existing code and modifying small parts.
+- Configure a GPU server completely on your own: if the lab already has verified environment files, containers, or setup instructions, start from there.
+- Present a finished research idea: learn the context of the problems and tools the lab works on first.
 
 ### Mindset for survival
 
-Both *Research Notes* and *Grad Notes* unpack the habits that matter most at the start of a project. The links below preserve the five principles highlighted in the Korean edition *(linked chapters are Korean only)*:
+Attitudes and work habits for handling early-stage uncertainty and trial and error are covered at length in the *Grad Notes* chapters below *(linked chapters are Korean only)*:
 
-- *Not knowing at first is expected* → [Grad Notes Ch.14 — The Weight of Autonomy](../../grad-notes/guide.html#chapter-14), §2
-- *"It does not work" is not a report; share your prediction, what you tried, and what happened* → [Grad Notes Ch.10 — One Question per Email](../../grad-notes/guide.html#chapter-10), §3
-- *Keep records clean enough for your future self to reconstruct the experiment* → [Grad Notes Ch.8 — Using Time](../../grad-notes/guide.html#chapter-8), §5
-- *Start from a small, working code path* → [Grad Notes Ch.11 — The Tool Trap](../../grad-notes/guide.html#chapter-11), §1
-- *Measure yourself against your own past work, not a peer's current position* → [Grad Notes Ch.15 — The Comparison Trap](../../grad-notes/guide.html#chapter-15), §3
-
-In a SLAM, computer vision, or robotics lab, the fastest ramp-up starts with an existing project from a senior member: reproduce its environment and run the full pipeline end to end before changing a line. Reusing a known-good CUDA, ROS, and simulator setup spares you days of debugging and frees up your energy for understanding the method itself.
+- *Not knowing at first is expected* → [Grad Notes Ch.13 — The Weight of Autonomy](../../grad-notes/guide.html#chapter-13), §13.2
+- *"It does not work" is not a report; share your prediction, what you tried, and what happened* → [Grad Notes Ch.10 — One Question per Email](../../grad-notes/guide.html#chapter-10), §10.3
+- *Keep records clean enough for your future self to reconstruct the experiment* → [Grad Notes Ch.8 — Using Time](../../grad-notes/guide.html#chapter-8), §8.5
+- *Start from a small, working code path* → [Grad Notes Ch.11 — The Tool Trap](../../grad-notes/guide.html#chapter-11), §11.1
+- *Measure yourself against your own past work, not a peer's current position* → [Grad Notes Ch.14 — The Comparison Trap](../../grad-notes/guide.html#chapter-14), §14.3

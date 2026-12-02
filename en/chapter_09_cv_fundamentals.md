@@ -1,18 +1,18 @@
 # Ch.9 — Computer Vision Fundamentals
 
-While Ch.8 explored how robots learn policies directly from experience and demonstrations, most manipulation and navigation pipelines still rely on vision to turn raw camera pixels into geometric measurements. Understanding classical image processing and multi-view camera geometry makes it possible to recover 3D structure from 2D images—and to trace whether a tracking failure in visual SLAM or manipulation stems from noisy preprocessing, uncalibrated optics, or broken feature correspondences.
+Cameras give robots their richest view of the world, yet an image straight from the sensor is just a massive grid of numbers. Computer vision extracts information a robot can use directly from this raw pixel array: contours, keypoints, camera motion, and 3D geometry. Today, deep learning models are widely used for perception. Still, when SLAM suddenly loses tracking or a robot arm misses an object, basic image processing and camera geometry are what tell preprocessing noise apart from lens distortion or mismatched correspondences.
 
 ---
 
 ## 9.1 Image Processing
 
-Raw camera frames contain sensor noise, lighting variations, and hardware-specific byte layouts that must be normalized before geometric estimation can succeed. Filtering, edge detection, and morphological operations clean up the input signal and make it far easier to diagnose whether a downstream perception error began during preprocessing.
+Raw images captured by a camera contain sensor thermal noise, lighting variations, and unwanted background texture. Suppressing noise through filtering and cleaning up contours and regions with edge detection and morphological operations makes it much easier to tell whether a downstream pipeline failure stems from input preprocessing or from limits of the algorithm itself.
 
 ### 9.1.1 Introduction to OpenCV
 
-**OpenCV (Open Source Computer Vision Library)** is the standard open-source library for classical computer vision in robotics. It provides both C++ and Python bindings covering everything from image I/O and filtering to feature extraction, camera calibration, and multi-view geometry.
+OpenCV (Open Source Computer Vision Library) is a de facto standard open-source library in robotics and computer vision. Its core operations are implemented in fast C++, with solid Python bindings, and it covers practical tasks from image I/O and filtering to feature extraction, camera calibration, and geometric computation.
 
-To install OpenCV along with extra algorithms (such as SIFT and additional feature descriptors) in Python, run:
+First, install both the base package and the extra modules (`contrib`) with `pip`:
 
 ```bash
 pip install opencv-python opencv-contrib-python
@@ -36,17 +36,17 @@ cv2.waitKey(0)
 cv2.destroyAllWindows()
 ```
 
-**Caveat**: OpenCV stores color images in BGR rather than RGB channel order. Before passing an OpenCV array to an RGB-based library such as Matplotlib, convert it with `cv2.cvtColor(img, cv2.COLOR_BGR2RGB)` so colors are not swapped.
+OpenCV stores color channels in BGR order rather than RGB. Passing an image directly to a library that expects RGB, such as Matplotlib or a deep learning framework, swaps blue and red. Convert the channel order first with `cv2.cvtColor(img, cv2.COLOR_BGR2RGB)` before passing the image along.
 
 > **Further reading**
 > - [OpenCV official tutorials](https://docs.opencv.org/4.x/d9/df8/tutorial_root.html) — Well-organized Python and C++ walkthroughs across core vision modules.
-> - [First Principles of Computer Vision](https://www.youtube.com/channel/UCf0WB91t8Ky6AuYcQV0CcLw) — Columbia University Prof. Shree Nayar's lectures offering intuitive derivations of image-processing fundamentals.
+> - [First Principles of Computer Vision](https://www.youtube.com/channel/UCf0WB91t8Ky6AuYcQV0CcLw) — Columbia University Prof. Shree Nayar's channel, explaining image-processing principles intuitively.
 > - [Szeliski, "Computer Vision: Algorithms and Applications"](https://szeliski.org/Book/) — Free PDF of the standard computer vision reference textbook.
 > - [Stanford CS131 — Computer Vision: Foundations and Applications](http://vision.stanford.edu/teaching/cs131_fall1415/schedule.html) — More introductory than CS231n; a practical starting point if you want to build up from image processing.
 
 ### 9.1.2 Filtering
 
-Image filtering suppresses unwanted sensor noise while preserving meaningful spatial structure. Because computing intensity derivatives amplifies high-frequency noise, smoothing (blurring) is typically applied before edge detection or thresholding.
+Image filtering suppresses unwanted noise while preserving meaningful signal. Because operations that measure pixel intensity changes, such as edge detection and segmentation, are sensitive even to small high-frequency noise, images are first smoothed with a blur filter before those operations run.
 
 OpenCV offers linear Gaussian smoothing for general noise reduction and nonlinear median filtering, which is particularly effective against salt-and-pepper noise without washing out sharp boundaries:
 
@@ -58,7 +58,7 @@ blurred = cv2.GaussianBlur(img, (5, 5), 0)
 median = cv2.medianBlur(img, 5)
 ```
 
-Once high-frequency noise is attenuated, gradient-based operators such as Sobel and multi-stage detectors such as Canny extract intensity discontinuities that trace object boundaries:
+After suppressing noise, the next step is extracting edges where brightness changes abruptly. The Sobel operator computes horizontal and vertical intensity gradients separately. The Canny detector then applies non-maximum suppression and hysteresis thresholding to those gradients to extract crisp, 1-pixel-wide contours:
 
 ```python
 # Canny Edge Detection
@@ -69,12 +69,11 @@ sobel_x = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=3)
 sobel_y = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=3)
 ```
 
-Edge maps highlight object contours and sharp illumination transitions. Because Canny output is sensitive to its hysteresis thresholds (`threshold1` and `threshold2`), inspect how real boundaries drop out or spurious noise reappears as those values vary.
+Edge maps highlight object contours and sharp illumination transitions, yet Canny output depends heavily on `threshold1` and `threshold2`. Raising the thresholds too high breaks faint boundaries, while setting them too low picks up background texture as edges. Adjust both values on real camera frames to balance missed contours against residual noise.
 
 > **Further reading**
 > - [First Principles of Computer Vision — Edge Detection](https://www.youtube.com/playlist?list=PL2zRqk16wsdoCCLpouGuRbcJFBVVJlvgr) — Visual explanation of the mathematics behind edge detection.
 > - [OpenCV filtering tutorial](https://docs.opencv.org/4.x/d4/d13/tutorial_py_filtering.html) — Hands-on code examples for smoothing kernels.
-> - [Papers With Code — Edge Detection](https://paperswithcode.com/task/edge-detection) — Benchmarks and recent papers on edge detection.
 
 > **Exercise**: [Canny Edge Detection](https://alexjunholee.github.io/robotics-practice/app.html#canny_edge)
 > Adjust the Canny edge detector's thresholds in real time and observe how the extracted contours respond.
@@ -84,9 +83,7 @@ Edge maps highlight object contours and sharp illumination transitions. Because 
 
 ### 9.1.3 Morphology
 
-After thresholding or semantic segmentation produces a binary mask, isolated noise specks and tiny interior gaps often remain. Morphological operations reshape binary regions using a small structuring element (`kernel`) to clean up those artifacts.
-
-The four core operations combine two primitives—erosion (shrinking foreground regions) and dilation (expanding them)—into compound filters for cleaning masks:
+After thresholding or segmentation produces a binary mask, isolated white specks in the background and small black holes inside objects often remain. Morphological operations sweep a small structuring element (`kernel`) across the binary mask to remove noise and bridge broken regions. Two primitives, erosion and dilation, and two compound filters built from them, opening and closing, form the core operations:
 
 ```python
 kernel = np.ones((5, 5), np.uint8)
@@ -104,7 +101,7 @@ opening = cv2.morphologyEx(binary_img, cv2.MORPH_OPEN, kernel)
 closing = cv2.morphologyEx(binary_img, cv2.MORPH_CLOSE, kernel)
 ```
 
-Opening applies erosion followed by dilation, stripping away small foreground specks and thin protrusions while preserving the approximate size of larger objects. Closing reverses the order—dilation followed by erosion—to bridge narrow gaps and fill small holes inside a mask.
+Applying erosion or dilation alone shrinks or expands the entire object, so practical pipelines pair them in sequence. Opening applies erosion followed by dilation, stripping away small foreground specks and thin protrusions while preserving the approximate size of larger objects. Closing reverses the order, applying dilation first to fill small holes and narrow gaps inside a region and then erosion to restore its outer boundary size.
 
 > **Further reading**
 > - [OpenCV Morphological Operations](https://docs.opencv.org/4.x/d9/d61/tutorial_py_morphological_ops.html) — Illustrated guide to erosion, dilation, opening, and closing.
@@ -114,13 +111,11 @@ Opening applies erosion followed by dilation, stripping away small foreground sp
 
 ## 9.2 Camera Model
 
-Recovering 3D geometry from a 2D image is impossible without modeling how light rays from the world project onto the image sensor. SLAM, 3D reconstruction, and visual servoing all begin with this projection model—and this is where the linear algebra and rigid-body transforms introduced in Ch.3 become concrete engineering tools.
+Whereas filtering and morphological operations refine pixels on the 2D image plane, understanding 3D space requires modeling how 3D points project onto 2D image coordinates. Whether for SLAM or 3D reconstruction, a robot must first establish a camera model: the mathematical rules that map a 3D point onto a pixel.
 
 ### 9.2.1 Pinhole Model
 
-The pinhole model idealizes a camera as an infinitesimally small aperture that projects every 3D point onto a 2D image plane along a straight ray. Inverting that projection—turning a pixel coordinate `(u, v)` back into a 3D ray or position—requires expressing the imaging geometry mathematically.
-
-In normalized camera coordinates `(X/Z, Y/Z, 1)`, perspective projection maps a 3D point in the camera frame to pixel coordinates `(u, v)` through the 3×3 **intrinsic matrix** `K`:
+The **pinhole model** is an idealized camera model without a lens that projects 3D points onto a 2D image plane through a tiny aperture. When light from a 3D point `(X, Y, Z)` passes through the pinhole onto the image plane, dividing by the depth `Z` under perspective projection yields normalized coordinates `(X/Z, Y/Z)`. Multiplying by the focal length and adding the image-origin offset then produces the pixel coordinates `(u, v)`:
 
 ```
 [u]   [f_x  0   c_x] [X/Z]
@@ -128,18 +123,12 @@ In normalized camera coordinates `(X/Z, Y/Z, 1)`, perspective projection maps a 
 [1]   [0    0    1 ] [ 1 ]
 ```
 
-Two sets of parameters govern the full world-to-pixel mapping:
+Here `(X, Y, Z)` is a 3D point in the camera coordinate frame centered at the camera. The parameters in this projection equation split into two groups, reflecting the camera's internal properties and its pose in space:
 
-**Intrinsic Parameters** (internal camera geometry, forming the 3×3 matrix `K`):
-- `f_x, f_y`: focal length expressed in horizontal and vertical pixel units
-- `c_x, c_y`: principal point, where the optical axis pierces the image plane (often offset slightly from the geometric center of the sensor)
+- **Intrinsic Parameters**: grouped into the 3×3 matrix `K` and determined by the lens and sensor. `f_x` and `f_y` are the focal lengths in pixel units. `c_x` and `c_y` mark the principal point where the optical axis meets the image plane, which can differ from the exact image center due to sensor assembly tolerances.
+- **Extrinsic Parameters**: represented as the pair `[R|t]` of a 3×3 rotation matrix `R` and a 3×1 translation vector `t`. It defines the rigid-body transform from the world coordinate frame to the camera coordinate frame (World -> Camera).
 
-**Extrinsic Parameters** (camera pose in the environment):
-- `R`: 3×3 rotation matrix
-- `t`: 3×1 translation vector
-- Together `[R|t]` defines the rigid-body transform from the world frame to the camera frame
-
-In short, `K` captures the internal optics and sensor geometry, while `[R|t]` specifies where the camera sits in the world and which way it faces. Multiplying them projects any 3D world point onto a 2D pixel.
+In short, `[R|t]` specifies where in the world the camera sits and which way it faces, while `K` determines how its lens and sensor gather light onto the pixel grid. Applying both transforms together with perspective division maps any 3D point accurately to a 2D pixel location.
 
 > **Further reading**
 > - [Stanford CS231A — Camera Models](https://web.stanford.edu/class/cs231a/) — Core lecture notes on geometric computer vision.
@@ -153,14 +142,14 @@ In short, `K` captures the internal optics and sensor geometry, while `[R|t]` sp
 
 ### 9.2.2 Distortion Models
 
-Real cameras do not behave like ideal pinholes. As light refracts through curved glass elements—and especially through wide-angle or fisheye optics—straight lines in the physical world bow into curves on the sensor. Skipping distortion correction degrades SLAM trajectory accuracy and warps 3D reconstructions.
+Real cameras do not behave like ideal pinholes; instead of a tiny aperture, they contain multiple glass lens elements. As light refracts through curved glass elements, especially in wide-angle or fisheye optics, straight lines in the physical world bow into curves toward the edges of the image. Feeding distorted images into a pure pinhole pipeline skews SLAM trajectories and warps reconstructed 3D maps.
 
 Lens distortion is commonly decomposed into two geometric effects:
 
-- **Radial distortion**: grows stronger with distance from the image center and is modeled by coefficients `k1, k2, k3`. When `k1 < 0`, straight lines bow outward (**barrel distortion**, typical of wide-angle lenses); when `k1 > 0`, they pinch inward (**pincushion distortion**).
-- **Tangential distortion**: arises when the lens assembly is not perfectly parallel to the sensor plane and is modeled by `p1, p2`. Although usually smaller than radial distortion, it becomes significant in low-cost modules with loose mechanical alignment tolerances.
+- **Radial distortion**: grows stronger with distance from the image center and is modeled by coefficients `k1, k2, k3`. When `k1 < 0`, straight lines bow outward in **barrel distortion**, a pattern common in wide-angle lenses. When `k1 > 0`, they pinch inward in **pincushion distortion**.
+- **Tangential distortion**: arises when the lens assembly is not perfectly parallel to the sensor plane and is modeled by `p1, p2`. Although usually smaller than radial distortion, it is estimated and corrected alongside it in low-cost modules with loose mechanical alignment tolerances.
 
-OpenCV can remove distortion frame by frame with `cv2.undistort()`, or precompute remap tables once when the intrinsics stay fixed:
+Correcting distortion in OpenCV takes only a few lines of code, though the choice of API strongly affects speed in real-time robot pipelines. Calling `cv2.undistort()` recomputes the polynomial warp on every frame. When camera parameters are fixed, precomputing a remap table once at initialization and reusing pixels with `cv2.remap()` saves substantial CPU time:
 
 ```python
 # Simple correction (computed per frame - slow)
@@ -171,9 +160,7 @@ map1, map2 = cv2.initUndistortRectifyMap(K, dist_coeffs, None, K, (w, h), cv2.CV
 undistorted = cv2.remap(distorted, map1, map2, cv2.INTER_LINEAR)
 ```
 
-In real-time SLAM pipelines where `K` and `dist_coeffs` are static, precomputing `map1` and `map2` with `initUndistortRectifyMap()` and applying `cv2.remap()` avoids recomputing the polynomial warp on every frame, saving substantial CPU time.
-
-**Fisheye lenses**: for ultra-wide fields of view, a low-order radial-tangential pinhole model breaks down. Fisheye models instead express projection as a function of incidence angle θ (for instance, the equidistant ideal `r = f·θ`), and OpenCV provides dedicated routines under `cv2.fisheye`. Rather than picking a model from a single field-of-view cutoff, compare held-out reprojection residuals across candidate lens models.
+**Fisheye lenses**, whose field of view approaches 180 degrees, cannot be well approximated by a standard low-order radial-tangential pinhole model. Fisheye models express image-plane distance using the light's incidence angle θ rather than a straight-line tangent; for instance, the equidistant model follows `r = f·θ`. OpenCV provides a dedicated `cv2.fisheye` module for this family, and choosing a model comes down to comparing the lens's actual projection behavior and held-out reprojection residuals.
 
 (See: [Dark Programmer — Camera distortion correction](https://darkpgmr.tistory.com/31), [Jinyong Jeong blog — Camera Models and Distortion](https://jinyongjeong.github.io/2020/06/15/Camera_and_distortion_model/))
 
@@ -186,9 +173,9 @@ In real-time SLAM pipelines where `K` and `dist_coeffs` are static, precomputing
 
 ### 9.2.3 Calibration
 
-A camera model is only useful once you actually know its intrinsic matrix `K` and distortion coefficients. Any error in calibration propagates straight into stereo depth, visual SLAM, and hand-eye transforms—a classic case of "garbage in, garbage out."
+Even with a camera model and distortion equations in place, 3D calculations cannot proceed without knowing the actual values of `K` and the distortion coefficients for the camera on the bench. Calibration estimates these unknown intrinsic and extrinsic parameters from captured images. If those parameters are off, downstream SLAM, stereo depth estimation, and hand-eye calibration (estimating the transform between a robot hand and camera) all degrade in sequence.
 
-**Camera calibration** estimates these parameters by observing a planar target of known geometry (most often a checkerboard) from diverse viewpoints, generating dozens or hundreds of known 3D-to-2D point correspondences:
+**Camera calibration** estimates these parameters by observing a checkerboard of known grid size from diverse viewpoints, collecting dozens or hundreds of 3D-to-2D corner correspondences, and optimizing the parameters to minimize reprojection error:
 
 ```python
 # Detect checkerboard corners
@@ -205,65 +192,66 @@ ret, K, dist, rvecs, tvecs = cv2.calibrateCamera(
 
 From these 3D-2D pairs, the solver jointly estimates three parameter groups:
 
-1. **Intrinsic parameters (`fx, fy, cx, cy`)**: focal length and principal point. Recalibrate whenever focus, zoom, resolution, cropping, operating temperature, or mechanical mounting changes.
-2. **Distortion coefficients (`k1, k2, p1, p2, k3`)**: lens and assembly distortion parameters under the chosen projection model; camera price alone does not predict their magnitude.
-3. **Extrinsic parameters (`R, t`)**: the camera pose at each target view. Although produced as a byproduct of calibration, these poses are directly useful in downstream workflows such as hand-eye calibration.
+1. **Intrinsic parameters (`f_x, f_y, c_x, c_y`)**: focal length and principal point. Recalibrate whenever focus, zoom, resolution, cropping, operating temperature, or mechanical mounting changes.
+2. **Distortion coefficients (`k1, k2, p1, p2, k3`)**: coefficients approximating lens and assembly distortion under the chosen projection model.
+3. **Extrinsic parameters (`R, t`)**: the camera pose relative to the checkerboard coordinate frame at each view. Although produced as an intermediate byproduct of single-camera calibration, these poses are used directly in workflows such as hand-eye calibration.
 
-Judge a calibration dataset by parameter observability rather than raw image count. Capture the target across both the center and outer edges of the sensor while varying distance and tilt about multiple axes; the exact number of views needed depends on parameter uncertainty, numerical conditioning, and corner-detection quality. Inspect per-image residuals, spatial residual patterns, and held-out view error rather than trusting a single global RMS number—and because expected pixel residuals vary with resolution, lens model, target, and detector, no universal grading threshold applies. Before discarding a high-residual frame, inspect it for motion blur, glare, or corner misdetection, and verify how excluding it affects parameter stability and held-out error.
+Judge a calibration dataset by parameter observability rather than raw image count. Instead of taking dozens of shots from a similar angle, cover both the image center and all four corners with the target while varying distance and multi-axis tilt so that distortion coefficients and focal length do not couple.
+
+The exact number of views needed depends on parameter uncertainty, numerical conditioning, and corner-detection quality. Because the expected range of reprojection error also varies with resolution, lens model, target, and corner detector, set acceptance criteria separately for each camera. During validation, inspect per-image residuals, spatial error across the frame, and held-out view error rather than relying on a single global RMS number. Before discarding a high-residual frame, inspect it for motion blur, glare, or corner misdetection, and compare parameter stability and held-out error before and after exclusion.
 
 (See: [Dark Programmer — Camera calibration](https://darkpgmr.tistory.com/32))
 
-For multi-camera rigs or tightly coupled visual-inertial sensors, **Kalibr** extends calibration beyond single-camera checkerboards:
-- ROS-based calibration framework for multi-camera and camera-IMU systems
-- Uses AprilTag calibration boards for robust partial-view detection
-- Jointly estimates spatial extrinsics and inter-sensor time offsets
+When calibrating multiple cameras or a coupled camera and inertial measurement unit (IMU) rig rather than a single camera, the ROS-based **Kalibr** tool is a standard choice. Although it also supports checkerboards and circle grids, Kalibr recommends AprilGrid (a grid of AprilTags) for stable tracking. It jointly estimates spatial extrinsics between sensors along with fine time offsets between the camera and IMU.
 
 > **Further reading**
 > - [OpenCV camera calibration tutorial](https://docs.opencv.org/4.x/dc/dbb/tutorial_py_calibration.html) — Step-by-step checkerboard calibration walkthrough.
 > - [Kalibr official Wiki](https://github.com/ethz-asl/kalibr/wiki) — Documentation for the widely used camera-IMU calibration suite.
-> - [Zhang, "A Flexible New Technique for Camera Calibration" (2000)](https://www.microsoft.com/en-us/research/publication/a-flexible-new-technique-for-camera-calibration/) — The foundational planar-target calibration paper behind OpenCV's implementation.
+> - [Zhang, "A Flexible New Technique for Camera Calibration" (2000)](https://www.microsoft.com/en-us/research/publication/a-flexible-new-technique-for-camera-calibration/) — Planar-target calibration paper behind OpenCV's implementation.
 > - [Tangram Vision Blog](https://www.tangramvision.com/blog) — Practical engineering articles on camera calibration and multi-sensor fusion.
 
 ---
 
 ## 9.3 Features
 
-Once a camera is calibrated, visual SLAM and visual odometry still need a reliable way to recognize the same physical 3D points as the camera moves across frames. Local **features** solve this correspondence problem by pairing a repeatable **keypoint** location with a numerical **descriptor** vector summarizing its surrounding patch.
+Once a single camera's 3D-to-2D projection is modeled, a moving robot must link consecutive images together. To compute camera motion in SLAM or Visual Odometry, the system must determine which pixel in the next frame corresponds to the same physical 3D point. Distinctive points selected across the image are **keypoints**, and the numerical vectors summarizing their surrounding intensity patches for comparison are **descriptors**.
 
 ### 9.3.1 Keypoint Detection
 
-Keypoint detectors locate salient image points—typically corners or blobs—that remain detectable across changes in viewpoint, scale, and lighting. Over the past three decades, detectors have evolved to trade off invariance, speed, and licensing:
+A keypoint detector needs to find the same corners or patterns repeatedly even when the image rotates or the camera moves closer and farther, changing object scale:
 
-- **Harris Corner**: a classical corner detector based on local intensity gradients. It is accurate on small shifts, but slow and sensitive to scale changes.
-- **FAST (Features from Accelerated Segment Test)**: tests intensity differences along a circular pixel ring for very fast corner detection. It suits real-time pipelines, though it is not inherently scale-invariant.
-- **ORB (Oriented FAST and Rotated BRIEF)**: pairs multi-scale FAST detection with orientation estimation and a rotated BRIEF descriptor. Because it is fast and patent-free, the ORB-SLAM family adopts it as its real-time workhorse.
-- **SIFT (Scale-Invariant Feature Transform)**: introduced by Lowe (2004), SIFT provides strong scale and rotation invariance with high repeatability at higher computational cost. Previously patented (now expired), it remains the standard reference baseline when comparing newer detectors such as SURF and ORB.
-- **SuperPoint**: a self-supervised deep neural network that jointly predicts keypoints and descriptors. It achieves high repeatability and strong matching accuracy, at the cost of requiring a GPU for fast inference.
+- **Harris Corner**: a classical detector that finds corners where intensity changes sharply in all directions. It is computationally heavier and sensitive to scale changes.
+- **FAST (Features from Accelerated Segment Test)**: checks only a few pixels on a circular ring around each candidate pixel to test whether it is a corner, making it very fast for real-time systems. However, it is not scale-invariant.
+- **ORB (Oriented FAST and Rotated BRIEF)**: pairs a FAST detector with orientation estimation and a rotated BRIEF descriptor. Because it is patent-free and achieves strong real-time performance, it is widely used in real-time SLAM systems such as the ORB-SLAM family.
+- **SIFT (Scale-Invariant Feature Transform)**: uses image pyramids and orientation histograms to achieve strong scale and rotation invariance with high repeatability, at the cost of higher computational expense. Lowe first introduced it at ICCV 1999 and consolidated it in an IJCV 2004 paper, and both SURF and ORB use SIFT as their comparison baseline. Although patent US6711293 once restricted commercial use, it expired in March 2020, and SIFT moved into OpenCV's main module starting with OpenCV 4.4.0.
+- **SuperPoint (deep learning)**: a neural network approach trained via self-supervised learning to extract both keypoints and descriptors together. It achieves high repeatability and accuracy, though it requires GPU resources to run in real time.
 
 > **Further reading**
 > - [Lowe, "Distinctive Image Features from Scale-Invariant Keypoints" (2004)](https://www.cs.ubc.ca/~lowe/papers/ijcv04.pdf) — The original SIFT paper.
 > - [Rublee et al., "ORB: An efficient alternative to SIFT or SURF" (2011)](https://ieeexplore.ieee.org/document/6126544) — The original ORB paper.
-> - [First Principles of CV — Feature Detection](https://www.youtube.com/playlist?list=PL2zRqk16wsdqXEMpHrc4Qnb5rA1Cylrhx) — Visual explanation of corner and scale-space keypoint detection.
-> - [DeTone et al., "SuperPoint: Self-Supervised Interest Point Detection and Description" (2018)](https://arxiv.org/abs/1712.07629) — Landmark paper in learned keypoint extraction.
+> - [First Principles of CV — Feature Detection](https://www.youtube.com/playlist?list=PL2zRqk16wsdqXEMpHrc4Qnb5rA1Cylrhx) — Visual explanation of keypoint detection principles.
+> - [DeTone et al., "SuperPoint: Self-Supervised Interest Point Detection and Description" (2018)](https://arxiv.org/abs/1712.07629) — Self-supervised keypoint detection and description paper.
 > - [Dark Programmer — Image keypoint extraction methods](https://darkpgmr.tistory.com/131) — Comparative overview of SIFT, HOG, Haar, Ferns, LBP, MCT, and related descriptors.
 
 ### 9.3.2 Descriptor
 
-Finding a keypoint only specifies *where* an interest point lies; a **descriptor** encodes *what* the surrounding image patch looks like so the same physical point can be matched numerically across two frames:
+Whereas a keypoint specifies *where* in the image to pay attention, a **descriptor** encodes *what* the surrounding region looks like as a numerical vector. Finding the same physical point across two images ultimately comes down to comparing distances between these vectors.
 
-- **BRIEF (Binary Robust Independent Elementary Features)**: builds a compact binary string (`0` or `1`) by comparing pairs of pixel intensities around a keypoint. Matching reduces to fast Hamming distance, though plain BRIEF is not rotation-invariant.
-- **ORB Descriptor**: steers BRIEF using the keypoint's dominant orientation, yielding a rotation-aware 256-bit binary vector. Because comparing binary descriptors requires only bitwise XOR and population count (Hamming distance) rather than floating-point Euclidean distance as in SIFT, ORB runs dramatically faster on resource-constrained embedded CPUs.
-- **SuperGlue**: replaces isolated descriptor comparison with a Graph Neural Network that reasons jointly over keypoints across both images, improving robustness on repetitive patterns and low-texture surfaces (with **LightGlue** offering a faster, lighter successor).
+- **BRIEF (Binary Robust Independent Elementary Features)**: a binary descriptor that packs pairwise intensity comparisons around a keypoint into a bit string of `0`s and `1`s. It matches very quickly via Hamming distance, though it lacks rotation invariance because it does not align patch orientation.
+- **ORB Descriptor**: incorporates the keypoint's dominant orientation into BRIEF to form a 256-bit binary vector.
+
+The main reason binary descriptors are widely used in embedded robotics is matching speed. Because the distance between two vectors is computed via bitwise XOR operations (Hamming distance) rather than floating-point Euclidean distance, matching is much faster than with floating-point descriptors such as SIFT. On resource-constrained onboard computers, that difference determines the frame rate of the entire pipeline.
+
+- **SuperGlue (deep learning)**: uses a Graph Neural Network to reason jointly over the keypoints of both images, holding up well on repetitive patterns and low-texture surfaces. A lighter successor, LightGlue, has also been introduced (see §9.8 for details).
 
 > **Further reading**
-> - [Sarlin et al., "SuperGlue: Learning Feature Matching with Graph Neural Networks" (2020)](https://arxiv.org/abs/1911.11763) — Foundational work on learned feature matching.
-> - [OpenCV Feature Matching tutorial](https://docs.opencv.org/4.x/dc/dc3/tutorial_py_matcher.html) — Practical guide to `BFMatcher` and `FLANN`.
+> - [Sarlin et al., "SuperGlue: Learning Feature Matching with Graph Neural Networks" (2020)](https://arxiv.org/abs/1911.11763) — The original SuperGlue paper.
 
 ### 9.3.3 Feature Matching
 
-Matching descriptors between consecutive frames provides the point correspondences needed to estimate camera motion. Visualizing those raw matches is also one of the fastest ways to debug tracking failures—separating scenes that simply lack features from scenes dominated by false matches.
+Real images contain many similar-looking corners, so pairing descriptors solely by nearest neighbor lets numerous false matches slip in. When `tracking lost` occurs in SLAM, displaying the raw matches makes it immediately clear whether tracking broke because too few correspondences existed or because false matches threw off the pose.
 
-The example below extracts ORB features from two images and compares brute-force cross-checked matching with k-nearest-neighbor filtering via Lowe's ratio test:
+The example below extracts ORB features from two images, matches them with Brute-Force matching, and filters ambiguous matches with Lowe's ratio test:
 
 ```python
 # Extract ORB keypoints and descriptors
@@ -278,10 +266,10 @@ matches = bf.match(des1, des2)
 # Ratio Test (Lowe's ratio)
 bf = cv2.BFMatcher(cv2.NORM_HAMMING)
 matches = bf.knnMatch(des1, des2, k=2)
-good = [m for m, n in matches if m.distance < 0.75 * n.distance]
+good = [p[0] for p in matches if len(p) == 2 and p[0].distance < 0.75 * p[1].distance]
 ```
 
-Lowe's ratio test queries the two closest descriptor matches (`k=2`) and keeps the top match `m` only when its distance is distinctly smaller than the runner-up `n`, discarding ambiguous matches on repetitive textures where two candidates score nearly the same. Lowe used `0.8` in the original SIFT paper, while the snippet above uses `0.75`; in practice, tuning between `0.6` and `0.8` trades recall against precision for a given scene.
+The idea behind Lowe's ratio test is straightforward. When `knnMatch(..., k=2)` returns the two closest candidates, a ratio between the best and second-best distances above the threshold points to an ambiguous match on repetitive textures, so discard the pair. Lowe's original 2004 paper rejected matches with a ratio above `0.8`, whereas the code above uses a slightly stricter `0.75`; in practice, tune this threshold between `0.6` and `0.8` based on the data.
 
 > **Further reading**
 > - [OpenCV Feature Matching](https://docs.opencv.org/4.x/dc/dc3/tutorial_py_matcher.html) — Code examples for `BFMatcher`, `FLANN`, and the ratio test.
@@ -294,40 +282,41 @@ Lowe's ratio test queries the two closest descriptor matches (`k=2`) and keeps t
 
 ## 9.4 Epipolar Geometry
 
-Once feature matching links pixels across two viewpoints, **epipolar geometry** describes the exact geometric constraint tying those two views together. Given two images of a static scene, epipolar geometry lets us recover the relative motion between the cameras and triangulate 3D scene structure—forming the mathematical backbone of Visual Odometry and Structure from Motion (SfM), and putting SVD and eigendecomposition from linear algebra directly to work.
+Once reliable 2D correspondence pairs are established between two frames, they can be used to recover how the camera moved between viewpoints and where each point lies in 3D space. **Epipolar geometry** describes the geometric constraints linking two camera viewpoints. It forms the backbone of Visual Odometry and Structure from Motion (SfM), which jointly estimates 3D structure and camera poses from multiple images. Solving the equations relies on SVD and eigendecomposition.
 
 ### 9.4.1 Essential Matrix (E)
 
-The **essential matrix (`E`)** encodes the relative rotation `R` and translation `t` between a pair of **calibrated** cameras whose intrinsics `K` are known:
+The 3D point corresponding to a pixel `x1` in the first camera image lies somewhere along the ray extending from that camera's center. Projecting this ray into the second camera image forms a line (the epipolar line), and the matching point `x2` in the second image must lie on that line. For a calibrated camera pair, the 3×3 **essential matrix (`E`)** summarizes this coplanarity condition using the relative rotation `R` and translation `t`:
 
 ```
 x2^T E x1 = 0
 ```
 
-Here `x1` and `x2` are normalized image coordinates (obtained by multiplying pixel coordinates by `K^(-1)`), and `E = [t]_× R` combines the skew-symmetric cross-product matrix of `t` with the rotation `R`. Because `E` has five degrees of freedom (three for rotation and two for translation direction up to scale), the **5-point algorithm**—paired with RANSAC to reject outliers—can estimate `E` from as few as five correspondence pairs.
+- `x1`, `x2`: image coordinates normalized by the intrinsic parameters `K`
+- `E = [t]_× R`: product of the skew-symmetric matrix of `t` and the rotation `R`
+- `R`, `t`: rotation and translation taking a point from camera 1's coordinate frame to camera 2's coordinate frame (`X2 = R X1 + t`)
 
-Decomposing `E` via SVD yields candidate `(R, t)` pairs for the relative camera motion. Enforcing the positive-depth (cheirality) constraint—requiring triangulated 3D points to lie in front of both cameras—selects the physically valid configuration, though the overall metric scale of `t` cannot be recovered from a monocular pair alone without external scale cues. This decomposition is the core geometric step of monocular Visual Odometry.
+Estimating `E` uses the 5-point algorithm from at least five correspondence pairs, always paired with RANSAC in practice to reject outliers. Decomposing `E` into `R` and `t` yields four candidate pairs, and choosing the pair whose triangulated points lie in front of both cameras (positive depth) determines the relative rotation and translation direction. However, because a monocular camera yields only the direction of `t` rather than its metric distance, monocular Visual Odometry requires an external scale cue to recover absolute units.
 
 > **Exercise**: [Epipolar Geometry Visualization](https://alexjunholee.github.io/robotics-practice/app.html#epipolar)
 > Explore epipolar lines and epipoles across two viewpoints interactively to build geometric intuition for the essential and fundamental matrices.
 
 ### 9.4.2 Fundamental Matrix (F)
 
-When camera intrinsics are unknown, the **fundamental matrix (`F`)** generalizes the epipolar constraint directly to raw pixel coordinates `p1` and `p2` between a pair of **uncalibrated** cameras:
+If the camera intrinsic matrix `K` is unknown, pixel coordinates `p1` and `p2` must be used directly instead of normalized coordinates `x1` and `x2`. In that case, the **fundamental matrix (`F`)** encodes the epipolar constraint between an uncalibrated camera pair:
 
 ```
 p2^T F p1 = 0
 ```
 
-It relates to the essential matrix through the two cameras' intrinsic matrices via `F = K2^(-T) E K1^(-1)` and can be estimated from at least eight point correspondences using the **8-point algorithm** (typically with coordinate normalization and RANSAC).
+- `p1`, `p2`: pixel coordinates
+- `F = K2^(-T) E K1^(-1)`
 
-In practice, the distinction between `E` and `F` comes down to calibration: use `F` when operating directly in pixel coordinates without known intrinsics, and use `E` once the cameras are calibrated so normalized rays isolate pure rigid-body motion.
+`F` is typically estimated linearly using the 8-point algorithm with eight or more correspondence pairs, and because the matrix has seven degrees of freedom, the minimal 7-point algorithm (`cv2.FM_7POINT`) is also used. Since `F` applies directly to pixel coordinates while `E` applies to coordinates normalized by `K`, use `E` once the cameras are calibrated and `F` when working with images from an uncalibrated camera.
 
 ### 9.4.3 Triangulation
 
-With relative camera poses `(P1, P2)` and matched 2D points `(pts1, pts2)` established, **triangulation** computes each observed point's 3D coordinates by intersecting its back-projected viewing rays from both viewpoints—the same geometric principle behind human binocular depth perception.
-
-OpenCV's `cv2.triangulatePoints()` solves this intersection in homogeneous coordinates, which are then divided by their fourth component to yield Cartesian 3D coordinates:
+Once the relative pose `[R|t]` is recovered and the spatial relationship between the two cameras is fixed, 3D coordinates can be computed back from matched 2D pixel pairs. **Triangulation** recovers each 3D point by finding where the viewing rays from the two viewpoints intersect (or pass closest to each other in 3D space).
 
 ```python
 # OpenCV triangulation
@@ -335,11 +324,11 @@ points_4d = cv2.triangulatePoints(P1, P2, pts1, pts2)
 points_3d = points_4d[:3] / points_4d[3]  # Homogeneous -> Cartesian
 ```
 
-In practice, triangulation requires balancing the **baseline** (distance between the two camera centers): if the baseline is too narrow, small pixel noise causes large depth errors; if it is too wide, viewpoint changes make it difficult to observe and match the same points across both views.
+`cv2.triangulatePoints` returns homogeneous coordinates, so dividing by the last element `points_4d[3]` converts them into standard 3D Cartesian coordinates (`points_3d`). Setting the **baseline**, or the distance between the two cameras, involves a clear trade-off. If the baseline is too narrow, the two rays intersect almost in parallel and a few pixels of error cause large depth spikes. If it is too wide, the large viewpoint difference makes it hard to find the same keypoints in both images.
 
 > **Further reading**
 > - [Stanford CS231A — Epipolar Geometry](https://web.stanford.edu/class/cs231a/) — Lecture notes with clear derivations of `E`, `F`, and triangulation.
-> - [Hartley & Zisserman, "Multiple View Geometry in Computer Vision"](https://www.robots.ox.ac.uk/~vgg/hzbook/) — The definitive reference on multi-view geometry.
+> - [Hartley & Zisserman, "Multiple View Geometry in Computer Vision"](https://www.robots.ox.ac.uk/~vgg/hzbook/) — Textbook on multi-view geometry.
 > - [First Principles of CV — Stereo Vision](https://www.youtube.com/playlist?list=PL2zRqk16wsdoYzrWStQ2SQHXXS2K6ofd4) — Visual walkthrough of stereo and epipolar geometry.
 > - [Dark Programmer — Image Geometry series (7 parts: coordinate frames to Epipolar)](https://darkpgmr.tistory.com/77) — A systematic Korean-language series spanning coordinate frames, homogeneous coordinates, 2D/3D transforms, homography, imaging, and epipolar geometry.
 
@@ -350,11 +339,11 @@ In practice, triangulation requires balancing the **baseline** (distance between
 
 ## 9.5 Optical Flow
 
-Whereas feature matching pairs discrete descriptors across frames—even across wide viewpoint jumps—**optical flow** estimates the apparent 2D motion of pixels between consecutive frames in a video stream. Knowing where pixels shift from frame `t` to `t+1` directly supports visual odometry, moving-obstacle detection, and collision avoidance, whether computed sparsely at selected points or densely at every pixel.
+Feature matching pairs sparse keypoints across two images even when the viewpoint changes noticeably. By contrast, **optical flow** directly tracks where pixel intensity patterns move from the previous frame in a short-interval video stream without extracting and comparing descriptors every time. It is frequently used for frame-to-frame tracking in visual odometry and for detecting moving objects.
 
 ### 9.5.1 Lucas-Kanade Method
 
-The **Lucas-Kanade** method tracks sparse keypoints by assuming **brightness constancy** (a point's intensity stays unchanged between frames) and **small inter-frame motion** within a local patch:
+The **Lucas-Kanade** method is a classic **sparse optical flow** algorithm that tracks only selected keypoints. It solves for motion under two assumptions: **brightness constancy**, meaning a physical point keeps the same intensity over a short interval, and **small motion**, meaning inter-frame displacement is small enough for a local Taylor approximation to hold.
 
 ```python
 # Compute optical flow
@@ -363,22 +352,22 @@ p1, status, err = cv2.calcOpticalFlowPyrLK(
 )
 ```
 
-In `calcOpticalFlowPyrLK`, `Pyr` stands for **image pyramid**: by solving flow first on coarse downsampled images and refining upward to full resolution, pyramidal Lucas-Kanade tracks larger pixel displacements that would otherwise violate the small-motion assumption.
+In `calcOpticalFlowPyrLK`, `Pyr` stands for **image pyramid**. Even when fast camera rotation produces displacements of dozens of pixels, the motion shrinks to only a few pixels in coarse downsampled pyramid layers. Estimating rough displacement at coarse layers and refining downward to high-resolution layers keeps the small-motion assumption valid even for large displacements.
 
 ### 9.5.2 Dense Optical Flow
 
-Dense optical flow estimates a 2D displacement vector for every pixel in the image, trading higher computation for a complete motion field useful in segmentation and dynamic-scene analysis. Classical polynomial-expansion methods such as Farneback run directly on CPU:
+When a 2D displacement vector field is needed for every pixel in the frame rather than just selected corners, **dense optical flow** is used. It helps separate moving objects from the background across the scene or analyze dense pixel-level motion patterns. Classical Farneback polynomial expansion and the deep-learning model RAFT are representative methods.
 
 ```python
 # Farneback dense flow
 flow = cv2.calcOpticalFlowFarneback(prev_gray, curr_gray, None, 0.5, 3, 15, 3, 5, 1.2, 0)
 ```
 
-For higher accuracy under large displacements and motion blur, **RAFT (Recurrent All-Pairs Field Transforms)** has become a standard deep-learning baseline for dense optical flow, reporting lower estimation errors than prior methods on both the KITTI and Sintel benchmarks in its 2020 paper.
+In learned dense optical flow research, **RAFT (Recurrent All-Pairs Field Transforms)** frequently serves as a core comparison baseline. Its 2020 paper introduced an architecture that iteratively updates an all-pairs correlation volume across all pixel pairs, reporting lower optical-flow estimation errors than prior methods on the KITTI and Sintel benchmarks.
 
 > **Further reading**
-> - [First Principles of CV — Optical Flow](https://www.youtube.com/playlist?list=PL2zRqk16wsdp8KbDfHKvPYNGF2L-zQASc) — Mathematical derivations of brightness constancy and Lucas-Kanade.
-> - [Teed & Deng, "RAFT: Recurrent All-Pairs Field Transforms for Optical Flow" (2020)](https://arxiv.org/abs/2003.12039) — The foundational deep optical-flow architecture.
+> - [First Principles of CV — Optical Flow](https://www.youtube.com/playlist?list=PL2zRqk16wsdp8KbDfHKvPYNGF2L-zQASc) — Mathematical derivations of optical flow.
+> - [Teed & Deng, "RAFT: Recurrent All-Pairs Field Transforms for Optical Flow" (2020)](https://arxiv.org/abs/2003.12039) — The original RAFT paper.
 > - [Huang et al., "FlowFormer: A Transformer Architecture for Optical Flow" (ECCV 2022, arXiv:2203.16194)](https://arxiv.org/abs/2203.16194) — Transformer-based dense optical flow.
 > - [OpenCV Optical Flow tutorial](https://docs.opencv.org/4.x/d4/dee/tutorial_optical_flow.html) — Complete code examples for Lucas-Kanade and Farneback.
 
@@ -389,16 +378,16 @@ For higher accuracy under large displacements and motion blur, **RAFT (Recurrent
 
 ## 9.6 Advanced: PnP Problem
 
-Epipolar geometry recovers relative pose from two 2D views, leaving absolute scale unobservable on a monocular camera. Once a 3D map has already been triangulated, however, subsequent frames can localize directly against those known 3D landmarks. **Perspective-n-Point (PnP)** solves this exact problem: estimating a calibrated camera's 6-DoF pose (`R` and `t`) from `n` correspondences between known 3D points and their observed 2D image projections. Frame-to-frame camera tracking in visual SLAM and marker-based localization in AR both rely on PnP at their core.
+While epipolar geometry recovers relative pose and 3D points from two 2D images from scratch, the problem changes once a 3D map already exists. Re-solving from 2D-2D pairs on every incoming frame lets scale drift. Linking previously triangulated 3D map points directly to 2D pixels in the current frame instead yields the camera's absolute position and orientation at once. **Perspective-n-Point (PnP)** is the problem of estimating camera pose (rotation `R` and translation `t`) from these 3D-2D correspondences. Frame-by-frame camera tracking in SLAM and marker-based localization in augmented reality (AR) both rely on this operation as a core engine.
 
 Given `n` 3D-2D correspondences `{(X_i, x_i)}` and known camera intrinsics `K`, PnP solves for the extrinsics `[R|t]` satisfying the perspective projection equation:
 
 $$x_i = K [R | t] X_i$$
 
-Depending on how many correspondences are available and whether outliers are present, two classical solvers dominate:
+Here `x_i` and `X_i` are homogeneous coordinates, and by the nature of the projection equation the two sides match up to an overall scale factor. Depending on the number of correspondences and noise level, two solvers are mainly used:
 
-- **P3P (3-Point Problem)**: a minimal closed-form solver requiring just 3 correspondences. Three points yield up to four geometrically valid pose candidates, so a 4th point is evaluated to disambiguate the true pose. Because its minimal sample size is only 3 (plus 1 check point), P3P pairs naturally with RANSAC to reject outliers.
-- **EPnP (Efficient PnP)**: expresses all `n` 3D points as weighted combinations of 4 virtual control points and estimates those control points' coordinates in the camera frame in `O(n)` time. When dozens or hundreds of correspondences are available, EPnP is both faster and numerically cleaner than running P3P inside many RANSAC iterations.
+- **P3P (3-Point Problem)**: a minimal solver requiring just 3 correspondences. Geometrically, 3 points yield up to four candidate solutions, so a 4th point is tested to select the correct one. Because its minimal sample size is small, it pairs well with rejecting outliers inside a RANSAC loop.
+- **EPnP (Efficient PnP)**: expresses the `n` 3D points as weighted sums of 4 virtual control points, estimates the control points' coordinates in the camera frame first, and recovers the full pose in `O(n)` time. It is particularly fast when dozens or hundreds of correspondences are available. In the original paper's experiments, EPnP was more accurate than other non-iterative solvers (AD, Clamped DLT) and much faster than the iterative solver (LHM) with only a small accuracy gap. Adding a Gauss-Newton refinement step (`EPnP+GN`) nearly eliminates that remaining gap.
 
 OpenCV exposes both non-iterative solvers and RANSAC-wrapped robust pose estimation through `cv2.solvePnP()` and `cv2.solvePnPRansac()`:
 
@@ -435,16 +424,11 @@ In a typical Visual SLAM pipeline, PnP sits inside the per-frame tracking loop:
 3. Match the projected points against newly detected 2D keypoints.
 4. Solve PnP over the resulting 3D-2D correspondences to recover the current frame's pose.
 
-Tracking in ORB-SLAM3 follows this overall structure, with an important architectural distinction: in monocular mode, creating new map points via keyframe triangulation is handled mainly by the Local Mapping thread, whereas in stereo and RGB-D modes, Tracking can instantiate nearby 3D points immediately whenever a new keyframe is inserted.
+Tracking in ORB-SLAM3 largely follows this structure, with an architectural distinction across sensor modes. In monocular mode, creating new map points via keyframe triangulation is handled mainly by the Local Mapping thread. In stereo and RGB-D modes, where depth is immediately available, Tracking can instantiate nearby 3D points whenever a new keyframe is inserted.
 
-> **Further reading**
-> - [Lepetit et al., "EPnP: An Accurate O(n) Solution to the PnP Problem" (2009)](https://doi.org/10.1007/s11263-008-0152-6) — The original EPnP paper.
-> - [OpenCV solvePnP documentation](https://docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html) — Detailed guide to OpenCV's PnP solver flags and requirements.
-> - [Multiple View Geometry — Ch. 7](https://www.robots.ox.ac.uk/~vgg/hzbook/) — Mathematical treatment of camera resectioning and PnP.
+#### Practical Tips for solvePnP
 
-**Practical tips for solvePnP**
-
-`cv2.solvePnP()` returns orientation as a 3-vector `rvec` in Rodrigues (axis-angle) form rather than a 3×3 matrix. Its direction defines the rotation axis and its Euclidean norm gives the rotation angle—precisely the `so(3)` Lie algebra representation from Ch.3, with `cv2.Rodrigues()` implementing the exponential/logarithmic map between `rvec` and `R`:
+`cv2.solvePnP()` returns `rvec` not as a 3×3 rotation matrix, but as a **Rodrigues vector** (axis-angle representation) whose direction is the rotation axis and whose norm is the rotation angle. This is identical to the `so(3)` axis-angle representation in Ch.3 §3.5.2–3.5.3, and `cv2.Rodrigues()` performs the exp/log map conversion directly. Because the returned `(R, tvec)` transforms world coordinates into camera coordinates, invert it to obtain the camera's position in world space:
 
 ```python
 # rvec -> rotation matrix
@@ -455,27 +439,26 @@ camera_position = -R.T @ tvec
 ```
 
 Keep three practical details in mind when calling `solvePnP`:
-- **Coordinate direction**: `solvePnP` returns the **world-to-camera** transform `(R, tvec)`. To plot the camera's position in the world frame, invert it via `-R.T @ tvec`.
-- **Minimum points and outliers**: at least 4 non-coplanar points are typically required (and more correspondences improve noise resilience). Whenever mismatched keypoints are possible, use `cv2.solvePnPRansac()` to filter outliers automatically.
-- **Solver flags**: choose `cv2.SOLVEPNP_ITERATIVE` (default Levenberg-Marquardt refinement), `cv2.SOLVEPNP_P3P` (expects 4 points in `solvePnP`, using the 4th for disambiguation), or `cv2.SOLVEPNP_EPNP` (fast and stable for large point sets).
+- **Coordinate direction**: `solvePnP` returns the world-to-camera transform `(R, tvec)`. To plot the camera's trajectory in the world frame, invert it via `-R.T @ tvec` to recover world coordinates.
+- **Minimum points and outliers**: `solvePnP` typically requires at least 4 correspondences. P3P likewise needs a 4th point to disambiguate among up to four candidate solutions. The default `SOLVEPNP_ITERATIVE` solver initializes via DLT, which requires at least 6 points when the 3D points are non-coplanar. In practice, more correspondences improve stability against noise, and whenever mismatched keypoints may be present, use `cv2.solvePnPRansac()` to filter outliers.
+- **Solver flags**: pick the solver suited to the problem: `cv2.SOLVEPNP_ITERATIVE` (default, Levenberg-Marquardt (LM) refinement), `cv2.SOLVEPNP_P3P` (using 4 points), or `cv2.SOLVEPNP_EPNP` (fast and stable for large point sets).
 
 (See: [Dark Programmer — solvePnP usage and Rodrigues representation](https://darkpgmr.tistory.com/99))
+
+> **Further reading**
+> - [Lepetit et al., "EPnP: An Accurate O(n) Solution to the PnP Problem" (2009)](https://doi.org/10.1007/s11263-008-0152-6) — The original EPnP paper.
+> - [OpenCV solvePnP documentation](https://docs.opencv.org/4.x/d5/d1f/calib3d_solvePnP.html) — Explanation of the various PnP solver flags.
+> - [Multiple View Geometry — Ch. 7](https://www.robots.ox.ac.uk/~vgg/hzbook/) — Mathematical background of the PnP problem.
 
 ---
 
 ## 9.7 Advanced: RANSAC Variants
 
-Both epipolar estimation (`E`, `F`) and PnP degrade rapidly if even a handful of mismatched keypoints slip past Lowe's ratio test. Ch.3 introduced vanilla RANSAC for robust estimation; in real perception pipelines, modern variants substantially improve convergence speed and threshold stability:
+Essential Matrix, Fundamental Matrix, and PnP estimation are all highly sensitive to mismatched keypoints (outliers). Even after Lowe's ratio test, repetitive textures or dynamic objects leave false pairs behind. Least-squares estimators can skew the camera pose sharply from just one or two such outliers, making RANSAC-family robust estimation mandatory (see Ch.3 §3.7.3 for the base algorithm and comparison table). OpenCV bundles modern RANSAC improvements together under the **USAC** framework.
 
-| Method | Core idea | Characteristics |
-|------|-------------|------|
-| **Lo-RANSAC** | local optimization on inliers | converges in fewer iterations than vanilla |
-| **PROSAC** | samples in order of matching confidence | tries good matches first, accelerating convergence |
-| **MAGSAC++** | marginalizes over σ (inlier threshold) | less sensitive to threshold tuning; still requires validation on the data |
-
-- **Lo-RANSAC (Locally Optimized RANSAC)**: whenever a promising hypothesis is found from a minimal sample, it immediately re-estimates the model using all current inliers—a simple refinement step that pays off strongly when the inlier ratio is low.
-- **PROSAC (Progressive Sample Consensus)**: instead of sampling correspondences uniformly at random, it prioritizes pairs with higher descriptor matching scores. When strong matches cluster near the top of the ranking, PROSAC often finds an accurate model within the first few iterations.
-- **MAGSAC++ (Marginalizing Sample Consensus)**: avoids committing to a single brittle inlier threshold `σ` by marginalizing over a range of noise scales up to a specified upper bound, making estimation far less sensitive to exact threshold tuning. OpenCV integrates it under the `USAC_MAGSAC` flag.
+- **Lo-RANSAC (Locally Optimized RANSAC)**: whenever a random minimal sample yields a promising model, it does not stop immediately; instead, it re-optimizes the model locally using all inliers collected by that model. However, in scenes with a very high inlier ratio, this local optimization step can account for a substantial fraction of the total runtime (Lebeda, Matas, Chum, BMVC 2012).
+- **PROSAC (Progressive Sample Consensus)**: instead of sampling all correspondences with equal probability, it prioritizes pairs with higher descriptor matching scores. When reliable matches cluster near the top, PROSAC finds a good model quickly within the first few iterations.
+- **MAGSAC++ (Marginalizing Sample Consensus)**: classical RANSAC requires fixing a hard cutoff for the noise scale `σ`, such as counting points within 1 pixel of reprojection error as inliers, making it sensitive to threshold tuning. MAGSAC++ avoids fixing `σ` to a single value by marginalizing over multiple `σ` values up to an upper bound, reducing tuning overhead. OpenCV integrates it under the `USAC_MAGSAC` flag.
 
 Switching from classical RANSAC to MAGSAC++ in OpenCV requires changing only the `method` argument in `findFundamentalMat()` or `findHomography()`:
 
@@ -499,33 +482,33 @@ H, mask = cv2.findHomography(
 )
 ```
 
-When tuning these calls in production, keep three practical caveats in mind:
-- **Iteration count and `confidence`**: setting `confidence=0.999` chooses the iteration budget so that, under the estimated inlier ratio, there is a 99.9% chance of drawing at least one outlier-free minimal sample—it is *not* the probability that the final model is physically exact. As the inlier ratio drops, required iterations grow exponentially.
+When tuning these calls in a real pipeline, keep the exact meaning of each parameter in mind:
+- **Iteration count and `confidence`**: setting `confidence=0.999` does not mean the final selected model has a 99.9% probability of being physically true. Instead, under the given inlier ratio, it computes the iteration budget so there is a 99.9% chance of drawing at least one outlier-free minimal sample. Because the required number of iterations follows `N = log(1−p)/log(1−w^s)` (`w`: inlier ratio, `s`: minimal sample size), `N` grows sharply as false matches reduce `w`.
 - **Threshold initialization**: although MAGSAC++ reduces sensitivity to `ransacReprojThreshold`, it still requires a sensible upper-bound starting value. Treat `1.0` and `3.0` above as initial defaults to validate against your camera's resolution and pixel noise.
 - **Empirical selection**: whether PROSAC or MAGSAC++ wins on speed versus accuracy depends on match-score reliability, outlier fraction, and implementation details, so benchmark both under the same data and runtime budget.
 
 > **Further reading**
 > - [Barath et al., "MAGSAC++, a Fast, Reliable and Accurate Robust Estimator" (2020)](https://arxiv.org/abs/1912.05909) — The original MAGSAC++ paper.
-> - [OpenCV USAC documentation](https://docs.opencv.org/4.x/d1/df1/md__build_4rdparty_ippicv_ippicv_lnx_doc_USAC.html) — Overview of OpenCV's Universal RANSAC framework.
+> - [OpenCV USAC documentation](https://docs.opencv.org/4.x/de/d3e/tutorial_usac.html) — OpenCV's universal RANSAC framework.
 > - [Chum & Matas, "Matching with PROSAC" (2005)](https://doi.org/10.1109/CVPR.2005.221) — The original PROSAC paper.
 
 ---
 
 ## 9.8 Advanced: Learning-Based Feature Matching
 
-Hand-crafted features such as ORB and SIFT are fast and interpretable, yet they struggle in environments dominated by repetitive tiles, textureless walls, or severe day-to-night illumination shifts. Starting in 2018, neural networks began replacing hand-crafted detectors and matchers—bridging classical multi-view geometry with the deep perception methods explored in Ch.10.
+Hand-crafted features such as ORB and SIFT are fast and interpretable, yet matching breaks down quickly on featureless white walls, corridors lined with identical tiles, or scenes with drastic day-to-night lighting shifts. Since SuperPoint appeared in 2018, neural network approaches that learn keypoint extraction and matching directly from data have been filling that gap.
 
-Learned correspondence pipelines have steadily evolved from independent local extraction toward global image-context reasoning and adaptive speed:
+Learned correspondence pipelines have evolved from extracting and comparing individual keypoints separately toward examining the context of both images together:
 
 ```
 SuperPoint (2018) -> SuperGlue (2020) -> LightGlue (2023)
   [keypoint detection+description]    [graph neural network matching]     [lightweight matching]
 ```
 
-- **SuperPoint**: trains a joint keypoint detector and descriptor via self-supervised learning using **homographic adaptation**—applying synthetic warps to images and inverting them to generate pseudo ground truth. In its paper's evaluation, SuperPoint achieved higher repeatability than several classical baselines.
-- **SuperGlue**: models the keypoints of both images as a graph and matches them with attention—combining intra-image self-attention and cross-image cross-attention before solving optimal assignment via the Sinkhorn algorithm. It delivered strong matching accuracy in the paper's evaluation, with runtime and memory scaling with feature count and GPU hardware.
-- **LightGlue**: streamlines SuperGlue for real-time applications by pruning unmatchable points early and exiting easy image pairs at shallower layers (**adaptive early stopping**). In the paper's evaluation, adaptive depth and point pruning lowered latency relative to SuperGlue at comparable accuracy, with exact speedups depending on hardware and configuration.
-- **LoFTR (Detector-Free Local Feature Matching)**: eliminates keypoint detection altogether, using a Transformer in a coarse-to-fine pipeline to establish dense matches across the entire image. Its main advantage is matching across low-texture surfaces where corner detectors fire sparsely, at the expense of slower inference and higher GPU memory consumption.
+- **SuperPoint**: trains a joint keypoint detector and descriptor via self-supervised learning. It applies synthetic perspective warps (**homographic adaptation**) to images and inverts them to generate pseudo ground truth, achieving higher repeatability than several classical methods under its paper's evaluation conditions.
+- **SuperGlue**: models the keypoints of both images as a graph and matches them with an attention mechanism. It alternates intra-image self-attention (examining spatial relationships within each image) and cross-image cross-attention (exchanging correspondence cues across both images) before solving optimal assignment via the Sinkhorn algorithm. In the original paper's evaluation, it achieved higher pose estimation accuracy than prior nearest-neighbor and learned outlier-rejection baselines, though runtime and memory scale with input feature count and hardware.
+- **LightGlue**: a lighter successor to SuperGlue tailored for real-time applications. Using adaptive depth, it exits easy image pairs at shallower layers via **adaptive early stopping** and routes harder pairs through deeper layers. At the same time, **point pruning** drops unmatchable points partway through. In the original paper's evaluation, it maintained comparable accuracy to SuperGlue with lower latency, though the actual speedup depends on hardware and configuration.
+- **LoFTR (Detector-Free Local Feature Matching)**: eliminates keypoint detection altogether, using a Transformer in a coarse-to-fine pipeline to establish dense matches across the entire image. Its main strength is extracting correspondences even on low-texture surfaces where keypoints are hard to detect, at the cost of slower inference and higher GPU memory consumption.
 
 Choosing between classical and learned matchers on a robot platform depends on compute budget and scene difficulty:
 
@@ -563,11 +546,13 @@ with torch.no_grad():
     lafs0, resp0, desc0 = extractor(img0)   # (lafs, responses, descriptors) tuple
     lafs1, resp1, desc1 = extractor(img1)
 
-    # Matching — LightGlue takes the keypoint geometry (lafs) along with the descriptors
+    # Matching: LightGlue takes keypoint geometry (lafs) along with the descriptors
     dists, match_idxs = matcher(desc0[0], desc1[0], lafs0, lafs1)
 ```
 
-When an onboard GPU is available and robust matching in repetitive or low-light scenes matters, the LightGlue family (paired with SuperPoint or KeyNetAffNetHardNet) is a strong candidate. Under strict CPU-only, latency, or power constraints, classical features such as ORB remain the simpler baseline—always verify the final choice by profiling accuracy, latency, and memory on target data.
+When an onboard GPU is available, the LightGlue family (such as SuperPoint+LightGlue or KeyNetAffNetHardNet+LightGlue above) is a strong candidate. It is especially useful in challenging scenes where classical features break down and matching robustness is essential. Under strict CPU-only, latency, or power constraints, classical features such as ORB remain the most reliable baseline. Ultimately, choose by profiling accuracy, inference latency, and memory usage together on target data.
+
+Techniques from pixel filtering through epipolar geometry, PnP, RANSAC, and learned matching extract geometric information such as points, lines, and camera poses from images. Yet to grasp objects and navigate around obstacles in the physical world, a robot needs semantics as well as edge locations. It has to tell whether an object is a mug or a person, and which pixels belong to drivable floor. Deep-learning methods for reading object categories, locations, pixel regions, and monocular depth from images are covered in Ch.10.
 
 > **Further reading**
 > - [DeTone et al., "SuperPoint: Self-Supervised Interest Point Detection and Description" (2018)](https://arxiv.org/abs/1712.07629) — The original SuperPoint paper.
@@ -577,8 +562,7 @@ When an onboard GPU is available and robust matching in repetitive or low-light 
 ---
 
 > **Technical Timeline: Computer Vision Fundamentals (Classical Methods)**
-> - **~2004**: the era of classical features. Hand-crafted detectors and descriptors such as Harris Corner (1988) and SIFT (2004) set the standard—mathematically principled, though computationally heavy.
-> - **2006~2011**: lightweighting for real-time systems. SURF (2006), FAST (2006), BRIEF (2010), and ORB (2011) dramatically cut runtime, while the ORB family bypassed SIFT and SURF patents to make real-time visual SLAM practical.
-> - **2015~2019**: deep learning enters local perception. Learned feature pipelines such as SuperPoint (2018) begin outperforming classical descriptors in repeatability and challenging lighting.
-> - **2020~**: fusion of geometry and learning. Graph-based matchers such as SuperGlue (2020), detector-free matchers such as LoFTR (2021), and lightweight matchers such as LightGlue (2023) reshape front-end correspondence while classical geometry remains central to the SLAM/VO back-end.
-> - **Recent direction**: learned features and matchers increasingly power the front-end, while epipolar geometry, triangulation, and bundle adjustment anchor the geometric back-end—and the next chapter turns fully to deep neural perception across whole scenes.
+> - **~2004**: era of classical features. Hand-crafted features such as Harris Corner (1988) and SIFT (1999/2004) dominate; mathematically principled, though computationally heavy.
+> - **2006~2011**: lightweighting for real-time use. SURF (2006), FAST (2006), BRIEF (2010), and ORB (2011) appear, with ORB proposed as a patent-free alternative to SIFT and SURF.
+> - **2015~2019**: learned local features. SuperPoint (2018) introduces self-supervised joint keypoint detection and description.
+> - **2020~**: combining geometry and learning. Learned matchers such as SuperGlue (2020), detector-free matchers such as LoFTR (2021), and lightweight learned matchers such as LightGlue (2023) appear, while SLAM and VO back-ends still rely on classical geometry.

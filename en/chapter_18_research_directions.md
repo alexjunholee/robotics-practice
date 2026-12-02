@@ -1,90 +1,73 @@
 # Ch.18 — Lab Research Directions
 
-Our lab structures a Spatial AI system around two complementary modules. That split grows out of physical hardware limits and real-time deadlines, and it is where the concepts from earlier chapters come together in a working robot.
-
-## 18.1 Overview
-
-We divide a Spatial AI system into **two modules**, separating fast onboard geometry from heavier semantic reasoning.
+Our lab divides a Spatial AI system into two modules with distinct roles, placing geometric algorithms and deep learning models according to each module's constraints. The architecture splits into an onboard Local Module on the robot and a Global Module running on an external server.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│                     Spatial AI System                         │
+│                     Spatial AI System                        │
 ├──────────────────────────────────────────────────────────────┤
-│  ┌─────────────────────┐     ┌─────────────────────────────┐ │
-│  │   Local Module      │     │      Global Module          │ │
-│  │   (lightweight,     │ ←→  │   (heavy, server/cloud)     │ │
-│  │    on-board)        │     │                             │ │
-│  │ • Real-time Geometry│     │ • VFM-based Understanding   │ │
-│  │ • Odometry          │     │ • Semantic Scene Graph      │ │
-│  │ • Local Obstacle    │     │ • Long-term Memory          │ │
-│  │ • control-budget rate│    │ • task-budget rate          │ │
-│  └─────────────────────┘     └─────────────────────────────┘ │
+│  ┌───────────────────────┐   ┌─────────────────────────────┐ │
+│  │   Local Module        │   │      Global Module          │ │
+│  │   (lightweight,       │←→ │   (heavy, server/cloud)     │ │
+│  │    on-board)          │   │                             │ │
+│  │ • Real-time Geometry  │   │ • VFM-based Understanding   │ │
+│  │ • Odometry            │   │ • Semantic Scene Graph      │ │
+│  │ • Local Obstacle      │   │ • Long-term Memory          │ │
+│  │ • Control-Budget Rate │   │ • Task-Budget Rate          │ │
+│  └───────────────────────┘   └─────────────────────────────┘ │
 └──────────────────────────────────────────────────────────────┘
 ```
 
 ### Why the System Uses Two Modules
 
-A single onboard computer cannot handle every function within a robot's weight, power, and response-time limits.
+A single onboard computer cannot take on every perception and reasoning task within a robot's weight, power, and response-time limits. A server-class NVIDIA A100 GPU alone reaches a maximum TDP of 250 W on the PCIe 40GB model, 300 W on the PCIe 80GB model, and 400 W on the SXM version, making it hardware for rack-mounted servers. Battery-powered mobile robots typically carry embedded boards such as the Jetson Orin instead (15–60 W for the AGX Orin 64GB module). Within that power and compute budget, running large models like DINOv2 or SAM in real time is rarely practical.
 
-Start with **physical constraints**. An NVIDIA A100 GPU server weighs tens of kilograms and draws hundreds of watts, so a battery-powered drone cannot carry one. Robots commonly rely on embedded boards such as the Jetson Orin instead, yet those boards cannot run large models like DINOv2 or SAM in real time.
+Timing constraints split along the same line. Avoiding an obstacle directly ahead requires a decision within tens of milliseconds, so it has to run onboard. Deeply interpreting what objects are and what they mean can take several hundred milliseconds or more without compromising safety, so it can sit on a larger model across the network. Dividing the work this way lets the Global Module determine what an object is and its state, such as a "broken glass," using vision foundation models (VFMs) or vision-language-action (VLA) models. The Local Module then combines that semantic output with its real-time geometric map to drive finer-grained actions.
 
-The **timing demands** pull in different directions as well. Obstacle avoidance must react within tens of milliseconds and cannot wait on a server round-trip, whereas semantic interpretation can afford to run more slowly on a larger model.
+## 18.1 Local Module: Lightweight Geometry
 
-The two modules divide their responsibilities accordingly:
+The Local Module runs directly on the robot and handles the real-time geometric perception needed for safe motion.
 
-1. **Compute limits**: Depending on model size, power budget, and latency targets, an onboard computer (such as a Jetson) often cannot run large models in real time.
-2. **Real-time safety**: Obstacle avoidance requires a response within tens of milliseconds.
-3. **Semantic understanding**: Vision foundation models (VFMs) and vision-language-action (VLA) models distinguish object classes and states—recognizing, for instance, a broken glass on the floor.
-4. **Complementary roles**: Pairing the Local Module's geometric precision with the Global Module's semantic understanding lets each side play to its strengths.
+### 18.1.1 Goals
 
-> By analogy, the Local Module provides the robot's **reflexes**, while the Global Module acts as its **cerebral cortex**. Touch a hot pot and you pull your hand away first (reflex), then register, *"Right, the stove was on"* (cognition). Robots work the same way.
+The Local Module is responsible for three core functions:
 
-## 18.2 Local Module: Lightweight Geometry
+- **Odometry**: Estimate the robot's ego-motion (*"Where am I right now?"*).
+- **Obstacle detection**: Sense immediate hazards in the path (*"Something is right in front; steer clear!"*).
+- **Local mapping**: Maintain a geometric map of the immediate surroundings (*"Here is what the space within 3 m looks like."*).
 
-The Local Module runs directly on the robot and handles the real-time perception needed for safe motion.
+As an example, consider a child darting in front of a delivery robot in an apartment hallway. The Local Module spots the obstacle with a depth sensor, estimates the robot's pose through odometry, and computes an avoidance path within the deadline derived from control and safety analysis. In that urgent phase, it does not check whether the obstacle ahead is a "child" or a "box," judging only collision risk and space to avoid it. Semantic interpretation is left to the Global Module on a separate cycle.
 
-### 18.2.1 Goals
+### 18.1.2 Characteristics
 
-- **Odometry**: Estimate the robot's ego-motion continuously (*"Where am I right now?"*).
-- **Obstacle detection**: Sense immediate hazards in the path (*"Something is right in front—steer clear!"*).
-- **Local mapping**: Maintain a metric map of the immediate surroundings (*"Here is what the geometry within 3 m looks like."*).
+The Local Module's update rate and latency deadline are strictly set by the robot's maximum speed, braking distance, control bandwidth, and sensor output period. Its power ceiling depends on the embedded board, power mode, and thermal design. During development, mean FPS alone is not enough: worst-case latency, jitter, and deadline misses must all be measured directly on the target onboard hardware.
 
-**In practice**: Imagine a child darting in front of a delivery robot in an apartment hallway. The Local Module spots the obstacle with a depth sensor, estimates the robot's pose through odometry, and computes an avoidance path within the deadline derived from control and safety analysis. At that instant, avoiding a collision takes priority over knowing what the obstacle is; semantic classification happens separately in the Global Module.
+### 18.1.3 Tech Stack
 
-### 18.2.2 Characteristics
-
-Because this module sits directly inside the control loop, its design centers on predictable timing and tight resource bounds:
-
-- **Latency budget**: Derive update rates and hard deadlines from platform speed, braking distance, control bandwidth, and sensor rate.
-- **Resource budget**: Choose the embedded board, power mode, and cooling setup to match the measured workload.
-- **Timing evidence**: Measure worst-case latency, jitter, and deadline misses—not only mean FPS—directly on the target hardware.
-
-### 18.2.3 Tech Stack
-
-The Local Module combines proven geometric pipelines with compact neural models optimized for edge hardware.
+To meet onboard constraints while maintaining real-time performance, the Local Module pairs classical geometric algorithms with lightweight deep learning models.
 
 **Classical methods**:
-- **ORB-SLAM3**: Feature-based visual SLAM for camera pose estimation (see Ch.9, Ch.14).
-- **VINS-Mono**: Visual-inertial odometry fusing camera frames with IMU measurements (see Ch.14).
-- **FAST-LIO2**: LiDAR-inertial odometry fusing LiDAR scans with IMU data (see Ch.2, Ch.14).
+- ORB-SLAM3: Feature-based visual SLAM supporting monocular, stereo, and RGB-D cameras, with optional inertial measurement unit (IMU) fusion for pose estimation (see Ch.9, Ch.14).
+- VINS-Mono: Visual-inertial odometry fusing camera frames with IMU measurements (see Ch.14).
+- FAST-LIO2: LiDAR-inertial odometry fusing LiDAR scans with IMU data for high-rate odometry (see Ch.2, Ch.14).
 
 **Lightweight learning models**:
-- **Lightweight depth estimation**: Compact depth predictors built on backbones such as MobileNet (see Ch.10).
-- **Compressed segmentation models**: Smaller models trained with knowledge distillation (see Ch.10, Ch.11).
-- **TensorRT optimization**: Graph, kernel, and precision optimization for inference on NVIDIA GPUs.
+- Lightweight depth estimation: Compact predictors built on MobileNet-family backbones (see Ch.10).
+- Compressed segmentation models: Smaller models trained with knowledge distillation (see Ch.10, Ch.11).
+- TensorRT optimization: A toolkit for optimizing computation graphs, kernels, and numerical precision for NVIDIA GPUs.
 
-**Edge deployment**:
+**Edge deployment**: Deploying a trained neural network onto a Jetson board typically involves converting the model through ONNX into a TensorRT engine.
 
 ```bash
 # TensorRT optimization example
 trtexec --onnx=model.onnx --saveEngine=model.trt --fp16 --memPoolSize=workspace:4096
 ```
 
-> TensorRT compiles an optimized inference engine for NVIDIA GPUs. Using FP16 can cut memory footprint and latency, though both the speedup and any shift in task metrics depend on the model, input size, batch, power mode, and software stack. Measure end-to-end latency and validation accuracy on the target Jetson before adopting it.
+> TensorRT compiles a trained model into an inference engine dedicated to NVIDIA GPUs. Enabling `--fp16` can cut memory footprint and latency noticeably. However, both the speedup and any shift in task metrics depend heavily on the model structure, input resolution, batch size, power mode, and software version. Measure end-to-end latency and validation accuracy on the target Jetson before deciding whether to enable it.
 
-### 18.2.4 Example Implementation
+### 18.1.4 Example Implementation
 
-The skeleton below shows how odometry, obstacle detection, and keyframe transmission fit together inside a single update cycle:
+The conceptual code below shows how the onboard pipeline splits sensor rates across an update cycle:
 
 ```python
 # Local Module conceptual code
@@ -107,50 +90,48 @@ class LocalModule:
         return pose, obstacles
 ```
 
-**Walking through the loop**: Suppose `process()` runs once per fusion tick. Because IMU readings arrive at 100 Hz and camera images at 30 Hz, each sensor callback writes its latest measurement into a buffer, and each tick consumes the buffered readings together. On every tick, the module computes *"where am I now?"* (odometry) and *"what is in front?"* (obstacles), forwarding data to the Global Module only on keyframes so it does not saturate the network link.
+Suppose `process()` runs at each fixed control tick. Because IMU readings arrive at 100 Hz (100 times per second) and camera images at 30 Hz, each sensor callback updates a buffer with its latest measurement, and every tick pulls from those buffers. On each tick, the module computes the current pose with odometry and checks for obstacles ahead with the obstacle detector, while forwarding only selected keyframes to the Global Module rather than every frame. Streaming all raw frames would quickly saturate the wireless bandwidth.
 
-## 18.3 Global Module: VFM-based Understanding
+## 18.2 Global Module: VFM-based Understanding
 
-Running on a server or in the cloud, the Global Module interprets object classes and spatial relations. Where the Local Module sees an unnamed obstacle, the Global Module can recognize it as broken glass and attach it to a node in the scene graph.
+Running on a server or in the cloud with ample compute resources, the Global Module interprets what objects are in the scene and how they relate to one another.
 
-### 18.3.1 Goals
+### 18.2.1 Goals
 
-- **Global map understanding**: Capture room-level layout and meaning (*"This is the kitchen; that is the living room."*).
-- **Semantic scene graph**: Represent relationships among objects (*"The cup is on the table."*).
+Beyond a plain point-cloud map, the Global Module maintains a semantic map that the robot can use for task reasoning.
+
+- **Global map understanding**: Capture spatial layout and room function (*"This is the kitchen; that is the living room."*).
+- **Semantic scene graph**: Represent topological and semantic relationships among objects (*"The cup is on the table."*).
 - **Long-term memory**: Track environmental changes over time (*"Yesterday there was no chair here; today there is."*).
 
-**In practice**: Picture a home service robot moving through an apartment day after day. Its Global Module maintains a high-level map—a sofa, TV, and table in the living room; a refrigerator and sink in the kitchen. When the user asks it to *"bring the remote from the living room table,"* the Global Module looks up the remote's location in the scene graph and sends a waypoint to the Local Module.
+For instance, when a home service robot patrols a house daily to record room layouts and object placements, its Global Module keeps a semantic map continuously up to date. That map tracks details such as a sofa, TV, and table in the living room, and a refrigerator and sink in the kitchen. When a user says, *"Bring the remote from the living room table,"* the Global Module looks up the remote's 3D coordinates in the scene graph and sends a waypoint down to the Local Module.
 
-### 18.3.2 Characteristics
+### 18.2.2 Characteristics
 
-Because the Global Module sits off-board, it trades tight cycle times for richer models and broader context:
+Vision foundation models such as DINOv2 and SAM2 come in multiple variants with different parameter counts. For example, DINOv2 spans from roughly 21M parameters in ViT-S/14 to about 1.1B parameters in ViT-g/14. The Global Module's server specifications and update period depend on the chosen variant, input resolution, numerical precision, number of concurrent scenes, and acceptable response latency. Background mapping tasks do not tie directly into the Local Module's real-time control deadline. By contrast, paths that handle natural-language interaction or reflect sudden environmental changes affect perceived responsiveness, so they receive a separate latency budget.
 
-- **Model choice**: DINOv2 and SAM2 ship in multiple sizes; they are not all billion-parameter models.
-- **Compute choice**: Size the server hardware around the model variant, input resolution, precision, active scene count, and measured memory and latency.
-- **Update budget**: While global mapping tasks can run outside the local control deadline, user interaction and change detection still need an explicit end-to-end latency budget.
+### 18.2.3 Tech Stack
 
-### 18.3.3 Tech Stack
-
-The Global Module pairs large pretrained vision models with 3D scene representations and language interfaces.
+The Global Module pairs vision foundation models with 3D scene representations and language-model reasoning in a single pipeline.
 
 **Vision Foundation Models** (see Ch.11):
-- **DINOv2**: Extracts dense patch-level features across an image grid (reaching full pixel resolution requires interpolation or upsampling).
-- **SAM2**: Performs promptable image and video segmentation, tracking target masks from point, box, or mask prompts.
-- **GroundingDINO**: Runs text-guided detection—given a query like *"red cup"*, it localizes the matching object.
+- DINOv2: Dense feature extraction; divides an image into a patch grid and extracts a high-dimensional feature vector per patch (requiring interpolation or upsampling for pixel-level use).
+- SAM2: Promptable image and video segmentation, tracking target masks across images and video from point, box, or mask prompts.
+- GroundingDINO: Text-prompted object detection; given a query like *"red cup"*, it localizes the object's bounding box in the image.
 
 **3D Understanding** (see Ch.11, Ch.13):
-- **Gaussian Splatting with semantic features**: Produces fast, detailed 3D reconstructions augmented with semantic embeddings.
-- **3D Scene Graph construction**: Encodes objects and their spatial relations as a structured graph.
-- **3D lifting of VFM features**: Projects 2D image features back into 3D space.
+- Gaussian Splatting with semantic features: Combines fast 3D scene reconstruction with semantic embedding channels.
+- 3D Scene Graph construction: Organizes object locations and relationships in space as a graph structure.
+- 3D lifting of VFM features: Maps 2D image-plane semantic features into 3D spatial coordinates.
 
 **Language Integration** (see Ch.11, Ch.12):
-- **CLIP features for open-vocabulary search**: Makes even previously unseen object categories searchable by text.
-- **LLMs for scene reasoning**: Infers higher-level context, such as what a room is used for.
-- **VLAs for action planning**: Translates visual and language context into manipulation plans, such as how an arm should move to pick up a cup.
+- CLIP features for open-vocabulary search: Makes even previously unseen object categories searchable by natural-language text.
+- Large language models (LLMs) for scene reasoning: Infer higher-level context, such as what a room is used for.
+- VLAs for action planning: Connect visual and language context to action plans, such as the arm trajectory needed to pick up a cup.
 
-### 18.3.4 Example Implementation
+### 18.2.4 Example Implementation
 
-The conceptual class below illustrates how incoming keyframes update both the semantic scene graph and the 3D Gaussian map:
+When a keyframe from the Local Module arrives at the server, the Global Module updates the semantic map and scene graph as shown below:
 
 ```python
 # Global Module conceptual code
@@ -179,42 +160,42 @@ class GlobalModule:
         return self.scene_graph.find(text_prompt)
 ```
 
-**Walking through a keyframe**: Whenever a keyframe arrives from the Local Module, `process_keyframe()` runs. DINOv2 extracts visual features, SAM segments the objects, and the results accumulate in both the 3D scene graph and the Gaussian map. Later, when a user asks, *"Where is the red cup?"*, `query()` looks up the target's coordinates. Because the Local Module already handles real-time safety, this semantic update can comfortably take around a second.
+Whenever a new keyframe arrives from the Local Module, `process_keyframe()` runs. DINOv2 extracts dense visual features, SAM2 separates per-object masks, and those results are combined with depth and pose information to accumulate in both the 3D scene graph and the Gaussian map. Later, when a user asks, *"Where is the red cup?"*, `query()` searches the accumulated scene graph and returns the object's coordinates. Because the Local Module already handles immediate collision avoidance, this heavier inference pipeline can take around a second without compromising overall system safety.
 
-## 18.4 Cooperation Between the Two Modules
+## 18.3 Cooperation Between the Two Modules
 
-Although the two modules operate independently, they rely on continuous exchange—much like a driver (Local) and a navigation app (Global), where the driver watches the road immediately ahead while the app guides the full route.
+The two modules run independently on separate hardware at different update rates, exchanging summarized information only when needed so they operate as a single coordinated system.
 
-### 18.4.1 Local → Global
+### 18.3.1 Local → Global
 
-To keep bandwidth manageable, the Local Module sends compact summaries only when the scene changes meaningfully.
+When sending data from the robot up to the server, the Local Module transmits only selected bundles rather than streaming every sensor reading, conserving communication bandwidth.
 
 **What is transmitted**:
 - Keyframe images and point clouds
-- Local pose estimates
-- Sensor metadata
+- Onboard local pose estimates
+- Sensor metadata such as timestamps
 
 **Keyframe selection criteria**:
-- Motion thresholds—for example, sending a keyframe after moving 1 m or rotating 30 degrees
-- Scene-change detection—such as entering a new room
-- Information gain—measured by feature count or new spatial coverage
+- Motion thresholds: for example, sending a keyframe after moving 1 m or rotating 30 degrees
+- Scene-change detection: such as entering a new room where the background shifts substantially
+- Information gain (feature count, coverage): when the frame fills in gaps in the existing map
 
-### 18.4.2 Global → Local
+### 18.3.2 Global → Local
 
-In return, the Global Module sends semantic context and high-level navigation targets back down to the robot.
+In the opposite direction, from the server down to the robot, the Global Module sends only the summarized information needed immediately for path following and task execution.
 
 **What is transmitted**:
-- Local prior maps for upcoming regions (such as obstacle layout near the kitchen)
+- Prior maps (cropped to the needed region), such as fixed obstacle layouts near the kitchen
 - Semantic annotations (object locations and classes, such as *"table here, chair there"*)
-- Navigation waypoints along the planned route
+- Navigation waypoints along the route to the destination
 
-**Example scenario**: Tracing a single user request from voice command to physical motion clarifies how the handoff works:
+The sequence below traces how a single natural-language command passes through the Global Module's interpretation into physical motion by the Local Module:
 
 ```
 1. User: "Go to the kitchen and bring the cup"
 
 2. Global:
-   - Understand the command via VLM
+   - Understand the command via vision-language model (VLM)
    - Look up kitchen, cup locations in the Scene Graph
    - Plan the path
 
@@ -229,108 +210,103 @@ In return, the Global Module sends semantic context and high-level navigation ta
    - Precision approach near the cup
 ```
 
-**Handling communication loss**: If Wi-Fi drops while the robot is working in an underground parking garage, it must keep operating on the Local Module alone—tracking pose through odometry, avoiding obstacles, and continuing toward the last received waypoint. Once Wi-Fi returns, it flushes the accumulated data to the Global Module and pulls an updated plan. Real robots depend on this kind of **graceful degradation**.
+Communication dropouts also require an explicit fallback. If Wi-Fi drops while the robot is working in an underground parking garage, it cannot freeze in place and must survive on the Local Module alone. Running onboard, it keeps estimating its pose through odometry, avoids obstacles, and continues toward the last received waypoint. Once Wi-Fi returns, it sends the accumulated keyframes and observations to the Global Module in a batch and receives an updated global plan. **Graceful degradation** means preserving core safety functions while stepping capabilities down when external links or higher-level functions fail. For robots deployed in the field, this design is essential.
 
-### 18.4.3 Communication and Synchronization
+### 18.3.3 Communication and Synchronization
 
-The transport layer and update cadence depend on where the robot operates:
+Communication protocols and synchronization strategies also vary with the physical environment in which the two modules operate.
 
 **Communication methods**:
-- **ROS2 DDS**: Local-network messaging within the same building
-- **WebSocket**: Connections to a remote or cloud server
-- **5G/WiFi**: Wireless links for outdoor mobile robots
+- ROS2 DDS: Low-latency messaging inside the same building or local network
+- WebSocket: Connections to a remote or cloud server
+- 5G/Wi-Fi: Mobile robots operating across wide outdoor spaces
 
-**Synchronization strategy**:
-- **Keyframe-based updates**: Avoid continuous raw streaming to save bandwidth.
-- **Asynchronous processing**: Never block the Local Module waiting on the Global Module.
-- **Caching**: Keep frequently visited regions local so the robot does not resend static data repeatedly.
+**Synchronization strategy**: Sending keyframes instead of continuous video streams cuts bandwidth usage. Receiving Global Module responses asynchronously keeps the Local control loop from stalling while waiting on server inference. Caching map information for frequently visited areas on the robot also avoids repeatedly transferring the same data.
 
-## 18.5 Example Research Topics
+## 18.4 Example Research Topics
 
-The topics below reflect active or prospective directions in our lab. Each entry lists its **prerequisite chapters** so you can jump straight to the background material if a direction catches your eye.
+On top of this two-module architecture, our lab's concrete research topics fall into three areas: Local Module, Global Module, and Integration. Each topic lists its prerequisite chapters so you can look up the relevant background directly.
 
 ### Local Module Research
 
 1. **Lighter SLAM**
-    - Neural-network-based lightweight VO: Replace classical visual odometry with a learned model that still runs in real time on a Jetson.
-    - Event camera utilization: Leverage ultra-fast, low-power event cameras for SLAM in extreme motion or lighting conditions.
-    - Hardware acceleration (FPGA): Move core SLAM operations into dedicated hardware.
-    - **Prerequisites**: Ch.9 (camera models) and Ch.14 (visual odometry, SLAM) are essential; Ch.3 (optimization) is also recommended.
+    - Neural-network-based lightweight visual odometry (VO): Complement or replace classical geometric VO with a learned model that still runs in real time on a Jetson.
+    - Event camera utilization: Leverage low-power, microsecond-responsive sensors for robust SLAM in dark or fast-rotating environments.
+    - Hardware acceleration (FPGA): Accelerate repetitive SLAM compute bottlenecks in dedicated hardware pipelines.
+    - Prerequisites: Ch.9 (camera models) and Ch.14 (visual odometry, SLAM) are essential; Ch.3 (optimization) is recommended.
 2. **Efficient obstacle recognition**
-    - Depth-only obstacle detection: Identify obstacles from depth measurements alone, without RGB images.
-    - Temporal consistency: Keep detections stable across frames instead of flickering frame by frame.
-    - Uncertainty-aware detection: Explicitly represent and use uncertainty when the model is unsure whether a region is an obstacle.
-    - **Prerequisites**: Ch.10 (depth estimation, object detection) is essential; Ch.3 (coordinate transforms) is also important.
+    - Depth-only obstacle detection: Detect obstacles quickly and reliably from depth alone without lighting-sensitive RGB images.
+    - Temporal consistency: Suppress frame-by-frame flickering so detections remain stable for reliable avoidance.
+    - Uncertainty-aware detection: Incorporate predictive uncertainty about whether an object ahead is actually an obstacle into the avoidance cost function.
+    - Prerequisites: Ch.10 (depth estimation, object detection) is essential; Ch.3 (coordinate transforms) is also important.
 3. **Sensor fusion optimization**
-    - Lightweight tight coupling: Fuse IMU, camera, and LiDAR tightly while staying within an embedded compute budget.
-    - Coping with sensor dropout: Keep the estimator running cleanly even when one sensor drops out.
-    - **Prerequisites**: Ch.2 (sensors), Ch.14 (visual odometry), and Ch.3 (optimization) are all required.
+    - Lightweight tight coupling: Tie IMU, camera, and LiDAR measurements tightly into a single optimization graph while staying within real-time compute limits.
+    - Coping with sensor dropout: Keep state estimation running reliably even if one sensor is occluded or fails mid-run.
+    - Prerequisites: Ch.2 (sensors), Ch.14 (visual odometry), and Ch.3 (optimization) are all required.
 
 ### Global Module Research
 
 1. **3D extension of VFMs**
-    - DINOv2 features in 3D: Lift 2D foundation features into 3D space for downstream spatial queries.
-    - Semantic Gaussian Splatting: Embed semantic features directly into 3D reconstructions.
-    - 3D scene understanding: Infer the layout and functional structure of an entire room or building.
-    - **Prerequisites**: Ch.10 (depth), Ch.13 (3D representation), and Ch.11 (VFM) are required; Ch.9 (camera models) provides the geometric base.
+    - DINOv2 features in 3D: Register dense features extracted from 2D images onto 3D spatial representations.
+    - Semantic Gaussian Splatting: Pair fast 3D reconstruction with per-object semantic information and open-vocabulary query capabilities.
+    - 3D scene understanding: Infer both the geometric layout of a space and the semantic meaning of each object within it.
+    - Prerequisites: Ch.10 (depth), Ch.13 (3D representation), and Ch.11 (VFM) are required; Ch.9 (camera models) provides the geometric base.
 2. **VLA integration**
-    - Open-vocabulary manipulation: Control a robot arm from free-form commands such as *"pick up that red thing."*
-    - Language-guided navigation: Steer mobile robots using natural-language instructions.
-    - Context-aware behavior: Adjust behavior to social context, such as slowing down when a child is nearby.
-    - **Prerequisites**: Ch.11 (VFM usage) and Ch.12 (VLA) are required; Ch.10 (detection) is also helpful.
+    - Open-vocabulary manipulation: Control a robot arm from free-form commands outside fixed categories, such as *"pick up that red thing."*
+    - Language-guided navigation: Navigate complex spaces by following everyday natural-language instructions.
+    - Context-aware behavior: Translate language and scene context into concrete control constraints, such as slowing down when a child is nearby.
+    - Prerequisites: Ch.11 (VFM usage) and Ch.12 (VLA) are required; Ch.10 (detection) is also helpful.
 3. **Scalability**
-    - Large-scale environment representation: Represent an entire apartment complex or campus within a unified map.
-    - Map compression and updating: Manage and incrementally update multi-gigabyte maps efficiently.
-    - Multi-robot collaboration: Enable multiple robots to build and share a common map.
-    - **Prerequisites**: Ch.14 (SLAM), Ch.3 (optimization), and Ch.11 (VFM) are required.
+    - Large-scale consistent mapping: Represent an entire apartment complex or campus, beyond a single room, in one consistent map.
+    - Map compression and updates: Efficiently compress and update multi-gigabyte maps.
+    - Multi-robot map sharing and merging: Enable multiple robots to share and merge the maps they collect.
+    - Prerequisites: Ch.14 (SLAM), Ch.3 (optimization), and Ch.11 (VFM) are required.
 
 ### Integration Research
 
 1. **Efficient communication**
-    - What to send, and when: Streaming everything wastes bandwidth, while sending too little starves the Global Module.
-    - Adaptive strategies under bandwidth limits: Maintain useful updates when 5G drops or Wi-Fi slows down.
-    - **Prerequisites**: Ch.14 (SLAM, keyframe selection), along with the Local/Global module architecture covered above.
+    - Transmission scheduling: Decide what to send and when under limited wireless bandwidth. Sending every frame clogs the link, whereas sending keyframes too sparsely leaves the Global map behind physical changes.
+    - Degradation prioritization: Define policies that prioritize which data and functions to shed first when 5G drops or Wi-Fi slows down.
+    - Prerequisites: Ch.14 (SLAM, keyframe selection) and an understanding of the Local/Global modules.
 2. **Fallback strategies**
-    - Local-only operation on disconnect: Complete core missions safely even when the server connection is lost.
-    - Graceful degradation: Scale capabilities down smoothly rather than halting abruptly.
-    - **Prerequisites**: System-wide fluency; read at least Ch.3–14 first.
+    - Local-only autonomous navigation and graceful degradation on disconnect (see the communication loss scenario in Section 18.3.2).
+    - Prerequisites: Because this requires understanding how the full system fits together, read Ch.3–14 first.
 3. **Consistency maintenance**
-    - Local/Global map synchronization: Prevent conflicting local and global maps from confusing navigation.
-    - Semantic consistency: Avoid spurious label flips (such as *"chair"* to *"table"*) while still allowing legitimate updates when new observations justify them.
-    - **Prerequisites**: Ch.3 (optimization) and Ch.14 (SLAM, map management) are required.
+    - Spatiotemporal synchronization: Resolve which map to trust and synchronize maps offset in time and space, such as when the Local Module sees empty space directly on LiDAR while the Global Module reports a chair from past memory.
+    - Balanced map updates: Suppress spurious semantic label changes, such as *"chair"* suddenly switching to *"table,"* while still updating the map promptly when an object is actually removed.
+    - Prerequisites: Ch.3 (optimization) and Ch.14 (SLAM, map management) are required.
 
-## 18.6 Questions That Separate Motivation from Novelty
+## 18.5 Questions That Separate Motivation from Novelty
 
-Motivation explains why a problem needs solving; novelty identifies what an approach changes and how. Those two ideas are easy to blur when choosing a research direction or drafting a first paper.
+Once you pick a topic from the Local, Global, or Integration tracks above and carry out the research, the next step is turning that work into a first paper. At that stage, motivation and novelty are the two concepts most often conflated. Motivation explains why a problem needs to be solved, while novelty explains what was changed in prior methods and how. A persuasive paper keeps the two distinct while connecting them into a single thread: starting from the motivation for why the proposed module is necessary, and leading directly to the novelty of why it must take that particular form.
 
-Stating only that *"an existing method cannot do X, so we added a module"* rarely goes beyond motivation. Novelty becomes concrete only when the paper explains why that module is necessary and why it must take that particular form.
-
-The three papers below illustrate the difference between posing a problem and contributing an architectural design.
+Setting three representative papers side by side shows specifically how problem framing and architectural contribution separate and connect.
 
 ### Case 1 — ORB-SLAM2 (Mur-Artal & Tardós 2017)
 
-- **Motivation**: Extend the map-reuse, loop-closing, and relocalization capabilities of monocular ORB-SLAM to stereo and RGB-D cameras.
-- **Direct extension**: Build a separate SLAM pipeline for each input modality.
-- **Paper's design**: All three modalities share the same tracking, local-mapping, and loop-closing architecture built around ORB features. Stereo cameras obtain depth from disparity, whereas RGB-D cameras synthesize a virtual right-image coordinate from measured depth, unifying both into a stereo observation format before entering metric-scale bundle adjustment.
-- **Design principle**: Keep a single system architecture intact while isolating modality-specific differences inside observation construction and bundle-adjustment residuals.
+- **Motivation**: Extend the map-reuse, loop-closing, and relocalization capabilities of monocular ORB-SLAM to stereo cameras and RGB-D sensors.
+- **Direct extension**: The easiest compromise is to maintain a separate SLAM pipeline for each input modality.
+- **Paper's design**: All three modalities share the same tracking, local-mapping, and loop-closing backbone built around ORB features. Stereo cameras obtain depth from left-right disparity matching, whereas RGB-D cameras convert measured depth into a virtual right-image coordinate so it matches the stereo observation format. With that unification in place, bundle adjustment optimizes stereo observations and depthless monocular observations jointly within a single formulation to recover an accurate metric-scale trajectory.
+- **Design principle**: Keep the shared system architecture intact while isolating modality-specific differences inside observation construction and bundle-adjustment residuals.
 
-The primary source is [*ORB-SLAM2: An Open-Source SLAM System for Monocular, Stereo and RGB-D Cameras*](https://doi.org/10.1109/TRO.2017.2705103). The earlier 2015 ORB-SLAM paper covered only monocular input and therefore does not illustrate this three-modality design.
+The primary source is [*ORB-SLAM2: An Open-Source SLAM System for Monocular, Stereo and RGB-D Cameras*](https://doi.org/10.1109/TRO.2017.2705103). The earlier 2015 ORB-SLAM paper covered only monocular input; integrating all three sensor modalities into one system began with ORB-SLAM2.
 
 ### Case 2 — 3D Gaussian Splatting (Kerbl et al. 2023)
 
-- **Motivation**: NeRF rendering is too slow for real-time interactive use.
-- **Direct extension**: Layer acceleration tricks—such as sparse sampling, pruning, or distillation—onto NeRF.
-- **Paper's design**: Identify ray marching itself as the bottleneck and replace the volumetric field with explicit 3D Gaussian primitives that can be rasterized directly.
-- **Design principle**: Trace the speed bottleneck to the coupling of representation and rendering rather than optimizing a single operation in isolation.
+- **Motivation**: NeRF produces high visual quality, but rendering is too slow for real-time interactive use.
+- **Direct extension**: Keep NeRF's volumetric rendering framework and layer on acceleration tricks, such as sparse sampling, pruning, or distillation.
+- **Paper's design**: Identify ray-marching spatial traversal itself as the true bottleneck and replace the implicit neural network with explicit 3D Gaussian primitives. Design the representation and optimization together so each primitive can be rasterized at high speed directly on the GPU.
+- **Design principle**: Trace the speed bottleneck to the underlying spatial data structure and rendering paradigm rather than local sampling efficiency.
 
 ### Case 3 — DUSt3R (Wang et al. 2024)
 
-Traditional Structure from Motion (SfM) requires known camera intrinsics and is fragile when errors cascade from one stage to the next. Rather than swapping out only feature matching or triangulation for a neural network, Wang et al. changed the output representation itself. Given two views, the model predicts pointmaps in a shared coordinate frame, recovering dense correspondence and 3D structure together; camera intrinsics can then be estimated directly from those pointmaps instead of being supplied up front. DUSt3R's contribution lies in reformulating the staged SfM pipeline as unified pointmap prediction.
+- **Motivation**: Traditional Structure-from-Motion (SfM) pipelines require pre-calibrated camera intrinsics, and small errors in feature extraction, matching, or triangulation easily cascade and break later stages.
+- **Direct extension**: Keep the multi-stage pipeline and swap out only a single piece, such as matching or triangulation, for a neural network.
+- **Paper's design**: Wang et al. changed the output representation itself. Given only two views, DUSt3R predicts a 3D pointmap in a shared coordinate frame in one shot, storing the 3D coordinates corresponding to each pixel. Camera intrinsics and pixel correspondences are recovered afterward from the predicted pointmap rather than supplied as inputs up front.
+- **Design principle**: DUSt3R's core novelty lies in reformulating the multi-stage SfM pipeline as unified pointmap regression.
 
 ### The Design Question Shared by the Three Papers
 
-All three papers ask the same question: *why must this module take this form?* The answer rarely lies in how many modules were added; it lies in how the interface, internal representation, and output format were chosen.
-
-> A contribution section should answer *why this module must take this form*. Explaining only why the problem matters stops at motivation; novelty emerges when the reasoning behind the design choice itself is made explicit.
+ORB-SLAM2, 3D Gaussian Splatting, and DUSt3R address different problems across different eras. Yet each pushes through the question of why its design must take that particular form, answering by redesigning the interface, spatial representation, or output format rather than adding minor tricks.
 
 For a fuller treatment of framing motivation and method in a paper, see [*Research Notes* Ch.23 — Introduction](../../research-notes/guide.html#chapter-23) and [Ch.25 — Method](../../research-notes/guide.html#chapter-25).

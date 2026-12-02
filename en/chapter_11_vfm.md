@@ -1,39 +1,45 @@
 # Ch.11 — Vision Foundation Models (VFM)
 
 
-The perception networks in Ch.10 were built for a fixed world: a model trained on a specific dataset predicts a closed set of classes or masks, and moving to new objects or environments usually means collecting fresh labels and retraining from scratch. Vision foundation models (VFMs) invert that workflow by pretraining a general-purpose visual representation on massive corpora so it can adapt across many downstream tasks. Since 2023, ICRA and IROS papers have increasingly adopted these pretrained backbones as the core of robot perception.
+Most perception models in Ch.10 are trained for a specific dataset and task. Yet homes, warehouses, and outdoor sites where robots actually operate constantly present objects, lighting, and backgrounds never seen during training. Collecting fresh data, labeling it, and retraining a model every time the environment changes cannot keep up with those shifts. Vision foundation models (VFMs) overcome this limit by pretraining visual representations on internet-scale data and transferring them directly to diverse downstream tasks.
 
 ---
 
 ## 11.1 What Is a Foundation Model?
 
-A **foundation model** is a large model pretrained on broad data and adaptable to a wide range of downstream tasks. In conventional robot perception, changing the target objects or deployment site often forces engineers to repeat the expensive cycle of data collection, annotation, and retraining. Foundation models aim to amortize that cost by reusing a single pretrained representation across environments. Even so, transfer to unseen scenes varies substantially by model architecture and target domain, so zero-shot performance on a benchmark must always be distinguished from performance after domain adaptation.
+A **foundation model** is a general-purpose model pretrained on large-scale data and applied broadly across downstream tasks. Conventional task-specific models require repeating data collection, labeling, and retraining from scratch whenever target objects or working environments change. Foundation models instead reuse representations that already capture rich visual structure, cutting adaptation cost sharply. Still, whether a model performs well right away on unfamiliar objects or new environments depends on its architecture and the domain gap. In research and practice, therefore, zero-shot performance evaluated without additional training is reported separately from performance after fine-tuning on a small amount of domain data.
 
-Four traits define this paradigm and explain why it behaves differently from standard task-specific networks:
+Four main traits summarize vision foundation models that handle multiple tasks from a single pretraining run:
 
-- **Scale**: architectures spanning hundreds of millions to billions of parameters.
-- **Pretraining**: broad exposure to hundreds of millions of images (often paired with text or unlabeled).
-- **Zero-shot / Few-shot**: capability to tackle new tasks with no extra training or only a handful of examples.
-- **Transfer**: representations that generalize across diverse visual domains without rebuilding labels from scratch for every environment.
+- **Scale**: vast numbers of parameters, ranging from hundreds of millions to billions.
+- **Pretraining**: learns general-purpose representations from tens of millions to hundreds of millions of images or image-text pairs.
+- **Zero-shot / Few-shot adaptation**: solves new tasks without extra training or with only a few examples.
+- **General transfer**: transfers learned representations across classification, segmentation, robot control, and 3D reconstruction.
 
-Underlying these models are **scaling laws**—empirical power-law relationships linking downstream performance to model size, dataset size, and training compute (Kaplan et al., 2020; Zhai et al., 2022 for ViT). Those scaling trends guided the development of GPT, CLIP, and SAM, though raw parameter count is not enough on its own: Hoffmann et al. (2022) showed that increasing model size without scaling data and compute in proportion yields diminishing returns.
+When scaling models and data, **scaling laws** provide an empirical guide to how much performance improves for a given increase in scale. They describe the power-law relationship linking model size, training dataset size, and compute to test performance (Kaplan et al., 2020; Zhai et al., 2022 for ViT). These empirical laws also serve as a design reference when sizing large models such as GPT, CLIP, and SAM. In particular, Hoffmann et al. (2022) reported that achieving maximum performance within a fixed compute budget requires scaling model parameters and training tokens in similar proportion rather than enlarging the model alone.
 
 > **Further reading**
 > - [Bommasani et al., "On the Opportunities and Risks of Foundation Models" (2021)](https://arxiv.org/abs/2108.07258) — Stanford report that defined the term "foundation model".
-> - [Two Minute Papers — videos on foundation models](https://www.youtube.com/@TwoMinutePapers) — a quick way to keep up with the latest VFM research.
-> - [HuggingFace Model Hub](https://huggingface.co/models) — thousands of pretrained models ready to use.
+> - [Two Minute Papers — videos on foundation models](https://www.youtube.com/@TwoMinutePapers) — a channel that briefly introduces VFM research results.
+> - [HuggingFace Model Hub](https://huggingface.co/models) — a public repository for downloading and using pretrained models directly.
 
 ---
 
 ## 11.2 Major VFMs
 
-Modern robotics relies on five complementary VFM families, each solving a different piece of the perception puzzle: DINOv2 for self-supervised representation learning, SAM for promptable segmentation, CLIP for image-text alignment, Depth Anything for monocular depth estimation, and GroundingDINO for open-vocabulary detection.
+In deployed robotics systems, practitioners select or combine representative foundation models by role rather than solving every problem with a single model. DINOv2 extracts general-purpose visual representations, SAM segments objects specified by a prompt, and CLIP connects images and natural language in a shared space. Depth Anything estimates relative depth from a single image, and GroundingDINO localizes objects from text queries alone.
 
 ### 11.2.1 DINOv2
 
-DINOv2 is a **self-supervised Vision Transformer** that learns general-purpose visual features directly from images without human labels. By combining self-distillation (DINO), masked image modeling (iBOT), and KoLeo regularization, it produces both global scene descriptors and fine-grained dense patch features that transfer cleanly across tasks—from image retrieval and linear-probe semantic segmentation to serving as a feature backbone for 3D reconstruction. In robotics, those dense features are particularly valuable for SLAM and visual odometry: whereas classical keypoints fail on blank walls or uniform floors, DINOv2 features remain discriminative enough to support stable matching and reduce tracking failures in textureless environments.
+DINOv2 is a self-supervised Vision Transformer (ViT) released by Meta in 2023. Even though it trains solely on 142M curated images (LVD-142M) without human labels, keeping its backbone completely frozen and adding only a light linear layer solves classification, segmentation, and depth estimation. In robotics, its dense features extracted per image patch draw particular attention: even on blank walls or uniform floors where classical keypoints are scarce, patch-level visual context remains clear and improves tracking stability in SLAM and visual odometry.
 
-The following snippet extracts DINOv2 features with HuggingFace `transformers`:
+This representation quality stems from DINOv2's training objective and output structure:
+
+- **Training objective**: combines DINO self-distillation with iBOT masked image modeling, plus KoLeo regularization so feature vectors spread evenly across the embedding space instead of collapsing.
+- **Frozen backbone**: transfers directly to multiple downstream tasks with the pretrained backbone kept frozen.
+- **Per-patch dense features**: outputs fine-grained visual feature vectors for every patch in addition to a global image summary.
+
+Thanks to these properties, DINOv2 is used across image retrieval, linear-probe semantic segmentation, SLAM/VO feature matching, and feature-extraction backbones for 3D reconstruction pipelines. The HuggingFace code below inspects the tensor structure DINOv2 produces from a single image:
 
 ```python
 import torch
@@ -47,29 +53,32 @@ outputs = model(**inputs)
 features = outputs.last_hidden_state  # (1, num_patches+1, 768): CLS + patch features
 ```
 
-In `last_hidden_state`, the leading `[CLS]` token summarizes the entire image for global tasks such as classification or retrieval, whereas the remaining tokens encode per-patch representations suited to dense prediction tasks such as segmentation and geometric matching.
+In the output tensor `last_hidden_state`, index 0 is the `[CLS]` token compressing global image context for image classification or whole-scene retrieval. The remaining tokens carry local features for each image patch, ready for dense prediction tasks such as pixel-level segmentation or feature matching across two viewpoints.
 
 > **Further reading**
-> - [Oquab et al., "DINOv2: Learning Robust Visual Features without Supervision" (2023)](https://arxiv.org/abs/2304.07193) — the original DINOv2 paper.
+> - [Oquab et al., "DINOv2: Learning Robust Visual Features without Supervision" (TMLR 2024)](https://arxiv.org/abs/2304.07193) — the original DINOv2 paper.
 > - [DINOv2 GitHub](https://github.com/facebookresearch/dinov2) — official code and pretrained models.
 > - [HuggingFace — DINOv2](https://huggingface.co/docs/transformers/model_doc/dinov2) — ready to use on HuggingFace.
-> - [Yannic Kilcher — DINO explained](https://www.youtube.com/watch?v=h3ij3F3cPIk) — explains self-distillation in DINOv1 and also helps with understanding DINOv2.
+> - [Yannic Kilcher — DINO explained](https://www.youtube.com/watch?v=h3ij3F3cPIk) — explains self-distillation in DINOv1, which DINOv2 also uses.
 
 ### 11.2.2 SAM (Segment Anything Model)
 
-Conventional segmentation networks can only outline categories present in their training set: a model trained on "chair, table, person" has no way to segment a "cup." **SAM** breaks that closed-set constraint through **promptable segmentation**, outputting object masks from geometric prompts such as points, bounding boxes, or rough masks. Trained on 1.1B masks, it separates objectness from fixed class labels—a major shift for robots that must isolate and manipulate unfamiliar objects on the fly. Note that text prompts were only an exploratory experiment in the original paper and are supported by neither the public checkpoints nor the API; text-driven segmentation is instead achieved by composing GroundingDINO with SAM (§11.2.5). As with other foundation models, SAM's accuracy also degrades under strong distribution shifts such as medical, satellite, or underwater imagery (§11.5).
+A semantic segmentation model trained only on "chair, table, person" cannot isolate a "cup" sitting in front of it, because it cannot label anything outside its training vocabulary. **SAM** breaks past that constraint through **promptable segmentation**: given a point, bounding box, or rough mask indicating "the object at this location," the model carves out the object's boundary. Although the original paper explored text prompts as a proof of concept, public checkpoints and the official API take only points, boxes, and masks. Text-driven segmentation therefore pairs GroundingDINO (§11.2.5) to convert text into bounding boxes before passing them to SAM.
 
-Architecturally, SAM splits inference into three components so a heavy image pass can be amortized across multiple interactive prompts:
+SAM separates object boundaries accurately without knowing class names because it trained on 1.1B class-agnostic masks. As a result, a robot tasked with picking up an unseen object can obtain an object mask without additional training. Still, segmentation accuracy drops in domains whose visual distribution diverges sharply from natural photos, such as medical or satellite imagery (§11.5).
 
-- **Image Encoder**: embeds the input image once using a ViT backbone.
-- **Prompt Encoder**: maps point, box, or mask prompts into prompt embeddings.
-- **Mask Decoder**: a lightweight decoder that fuses image and prompt embeddings to predict masks.
+To maintain interactive prompt speeds, SAM splits inference into three components:
 
-**SAM2** extends this promptable design from static images to video at higher speed. A single point or box marked in the first frame is propagated across subsequent frames, allowing a robot to track and maintain an object mask continuously even while the camera or object moves.
+- **Image Encoder**: runs a heavy ViT once to encode the image into a feature map.
+- **Prompt Encoder**: converts user-supplied point, box, or mask prompts into lightweight embedding vectors.
+- **Mask Decoder**: a lightweight decoder that combines image features and prompt embeddings to generate the final segmentation mask immediately.
 
-You can run point-prompted segmentation with SAM in a few lines:
+**SAM2** unifies still images and video under a single architecture and runs 6x faster on image segmentation than the original SAM according to its paper. Marking an object once with a point or box in the first frame tracks and segments it through the rest of the video, making it especially useful for robotic manipulation of moving objects in real time.
+
+The code below shows the basic workflow for passing an image and a single foreground point coordinate to SAM to obtain a mask:
 
 ```python
+import numpy as np
 from segment_anything import sam_model_registry, SamPredictor
 
 sam = sam_model_registry["vit_h"](checkpoint="sam_vit_h.pth")
@@ -83,7 +92,7 @@ masks, scores, logits = predictor.predict(
 )
 ```
 
-Setting `multimask_output=True` returns three candidate masks corresponding to nested granularities (whole object, part, and smaller sub-part) to resolve ambiguity from a single point click. Because `scores` estimates predicted mask quality (IoU) rather than which granularity the user intended, selecting a specific part or whole object requires either adjusting the prompt or inspecting all three candidates.
+Clicking a single point can be ambiguous: for instance, whether the click targets only a hat or the entire person. Setting `multimask_output=True` returns three candidate masks corresponding to whole object, part, and sub-part, while `scores` holds the quality estimate (predicted IoU) for each mask. In practice, pipelines either add prompts to resolve the ambiguity or compare both the scores and sizes of the three candidates to pick the desired region.
 
 > **Further reading**
 > - [Kirillov et al., "Segment Anything" (2023)](https://arxiv.org/abs/2304.02643) — the original SAM paper.
@@ -97,13 +106,20 @@ Setting `multimask_output=True` returns three candidate masks corresponding to n
 
 ### 11.2.3 CLIP
 
-While DINOv2 and SAM operate purely on pixels and geometric prompts, **CLIP** bridges vision and language by mapping images and text into a shared embedding space through contrastive learning on 400M image-text pairs. Before CLIP, classification required a predefined label list baked into the final network head. By placing images and text in the same metric space, CLIP enables zero-shot image classification, image-text retrieval, and open-vocabulary detection from arbitrary phrases—making it possible to specify a robot's target in natural language, such as "red mug on a wooden table."
+DINOv2 and SAM capture visual structure and object boundaries well, but giving a robot verbal instructions such as "find the red mug on that wooden table" requires a model that links images and language. **Contrastive Language-Image Pre-training (CLIP)** solves this by placing images and text side by side in a shared vision-language embedding space.
 
-The snippet below computes zero-shot class probabilities with CLIP:
+Where earlier image classifiers selected from a closed set of predefined categories, CLIP changes the formulation entirely. Trained with contrastive learning on 400M image-text pairs, it pulls matching images and captions closer together while pushing unrelated pairs apart. Without a fixed label dictionary, it can retrieve or classify images from free-form natural-language phrases such as `"red mug on a wooden table"`. In robotics, CLIP is widely used for:
+
+- Zero-shot image classification without additional training
+- Natural-language image-text retrieval
+- Text and image encoders for open-vocabulary object detection models
+
+The code below shows how CLIP computes similarities between an image and candidate text descriptions:
 
 ```python
 import clip
 import torch
+from PIL import Image
 
 model, preprocess = clip.load("ViT-B/32", device="cuda")
 
@@ -121,7 +137,7 @@ with torch.no_grad():
     print(similarity)  # similarity between each text and the image
 ```
 
-Here `@` denotes matrix multiplication. L2-normalizing both `image_features` and `text_features` before taking their inner product ensures the output measures cosine similarity rather than an unnormalized dot product; scaling by the learned temperature and applying softmax then converts those similarities into zero-shot class probabilities.
+Here `@` denotes matrix multiplication. L2-normalizing both image features and text features to unit length before taking their inner product yields the cosine similarity between the two vectors. Multiplying by the learned temperature scale (`100.0` in the code above) and applying softmax across the text candidates produces zero-shot classification probabilities indicating how well the image matches each description. Skipping the normalization step mixes vector norms into the scores instead of measuring directional similarity and distorts the result.
 
 > **Further reading**
 > - [Radford et al., "Learning Transferable Visual Models From Natural Language Supervision" (2021)](https://arxiv.org/abs/2103.00020) — the original CLIP paper.
@@ -131,13 +147,17 @@ Here `@` denotes matrix multiplication. L2-normalizing both `image_features` and
 
 ### 11.2.4 Depth Anything
 
-Semantic recognition alone cannot tell a robot how far away an obstacle sits. **Depth Anything** addresses geometric perception as a **monocular depth foundation model**, estimating relative depth from a single RGB image. Trained on 1.5M labeled images and 62M unlabeled images, it generalizes strongly across indoor (NYU), outdoor (KITTI), and zero-shot benchmarks, though accuracy still drops in regimes far outside its training distribution such as endoscopic or underwater imagery—again separating zero-shot inference from results fine-tuned to a target domain.
+Even when a robot spots an object and identifies its name, a single camera image alone cannot immediately tell whether the object sits 50 cm away within reach or 5 m away across the room. **Depth Anything** is a foundation model that estimates relative depth (monocular depth) from a single RGB image.
 
-**Depth Anything V2** sharpens relative-depth quality substantially by retraining on synthetic labels, and both V1 and V2 offer **metric-depth** variants alongside relative-depth checkpoints. For robotics pipelines that need distances in physical meters—such as collision checking or grasp planning—rather than only near-to-far ordering, those metric-depth models are the relevant choice.
+The model learned broad visual depth cues by combining 1.5M images with ground-truth depth labels and 62M unlabeled images. In the original paper, it demonstrated strong zero-shot depth estimation across diverse unseen datasets, including indoor (NYU) and outdoor (KITTI) benchmarks. Accuracy still degrades in specialized environments far outside the training distribution, such as endoscopic or turbid underwater scenes.
+
+Across versions, practical usability improved as well. Both V1 and V2 released separate **metric depth** models: V1 fine-tuned on NYUv2 and KITTI, and V2 fine-tuned on the high-precision synthetic datasets Hypersim (indoor) and Virtual KITTI 2 (outdoor). In particular, V2 retrained its teacher model on synthetic images free of real sensor noise, substantially improving relative-depth precision on thin structures and near object boundaries.
+
+Applying Depth Anything to a robotic system requires one key distinction. Standard relative-depth models order which objects sit in front or behind, but do not recover physical scale in meters (m). Control loops that directly need physical distances, such as collision avoidance or robotic arm grasping, must therefore use a metric-depth model or perform separate scale calibration.
 
 > **Further reading**
 > - [Yang et al., "Depth Anything: Unleashing the Power of Large-Scale Unlabeled Data" (2024)](https://arxiv.org/abs/2401.10891) — the original Depth Anything paper.
-> - [Yang et al., "Depth Anything V2" (2024)](https://arxiv.org/abs/2406.09414) — the original V2 paper. Metric depth support.
+> - [Yang et al., "Depth Anything V2" (2024)](https://arxiv.org/abs/2406.09414) — the original V2 paper; adds metric depth support.
 > - [Depth Anything GitHub](https://github.com/LiheYoung/Depth-Anything) — official code.
 > - [HuggingFace — Depth Anything](https://huggingface.co/docs/transformers/model_doc/depth_anything) — ready to use on HuggingFace.
 
@@ -146,14 +166,16 @@ Semantic recognition alone cannot tell a robot how far away an obstacle sits. **
 
 ### 11.2.5 GroundingDINO
 
-Closed-set detectors such as standard YOLO and Faster R-CNN models can only localize categories fixed during training. **GroundingDINO** brings **open-vocabulary object detection** to localization by pairing an image with arbitrary text queries and returning bounding boxes for matching regions, allowing a phrase like "red cup" to drive detection without training a new classification head:
+CLIP connects an entire image to a sentence without drawing a tight box around where the object sits, while SAM carves out objects cleanly but first needs a point or box indicating the location. **GroundingDINO**, from the open-vocabulary object detection family, bridges that gap.
+
+Traditional closed-set detectors such as YOLO and Faster R-CNN detect only the object categories baked into their training set. GroundingDINO instead takes an image alongside a free-form text query and returns bounding boxes for the matching regions. It handles modified phrases such as `"red cup"` directly, and adding a new object class requires no surgery on the output head or retraining.
 
 ```
 Input: image + "person. car. traffic light."
 Output: bounding boxes for the corresponding objects
 ```
 
-Combining GroundingDINO with SAM yields **Grounded-SAM**, a widely used two-stage composition for text-prompted detection and segmentation. GroundingDINO first predicts a bounding box for a natural-language query such as "red cup," and SAM segments the pixel-accurate mask inside that box—supplying text-conditioned object regions and masks directly to downstream manipulation or mapping pipelines.
+Thanks to this capability, robotics workflows frequently use the **Grounded-SAM** pipeline combining GroundingDINO and SAM. GroundingDINO first finds the bounding box matching a text query such as `"red cup"`, and SAM takes that box as a prompt to generate a pixel-accurate mask for the object. Combining that mask with a depth image yields a 3D target region that a robotic manipulation pipeline can grasp directly.
 
 > **Further reading**
 > - [Liu et al., "Grounding DINO: Marrying DINO with Grounded Pre-Training for Open-Set Object Detection" (2023)](https://arxiv.org/abs/2303.05499) — the original GroundingDINO paper.
@@ -167,34 +189,40 @@ Combining GroundingDINO with SAM yields **Grounded-SAM**, a widely used two-stag
 
 ## 11.3 Spatial AI Applications of VFMs
 
-Individual VFMs each solve one narrow capability, yet real robotic systems gain their leverage by composing those models into a coherent spatial-understanding pipeline. Three integration patterns appear most frequently in Spatial AI:
+In deployed Spatial AI robotics systems, these five models are commonly combined in four integration patterns.
 
-- **Open-vocabulary scene understanding and zero-shot segmentation**: Robots operating in unstructured human environments cannot rely on a static, pre-enumerated object catalog; they have to parse commands such as "navigate to the red chair" in novel rooms without per-environment labeling. Combining CLIP, GroundingDINO, and SAM supports both open-vocabulary object localization and zero-shot semantic segmentation under natural-language queries.
-- **Dense features for SLAM**: Classical SLAM pipelines depend on hand-crafted keypoints such as ORB and SIFT, which become scarce or ambiguous on blank walls and uniform floors. Replacing or augmenting those keypoints with DINOv2's dense semantic features allows reliable correspondence matching across textureless regions and lowers tracking failure rates—an idea explored in recent systems pairing DROID-SLAM with DINOv2.
-- **3D scene understanding**: Lifting 2D VFM features into 3D scene representations such as NeRF or 3D Gaussian Splatting (e.g., Semantic NeRF, Feature 3DGS) embeds semantic meaning directly into 3D geometry. Once features live in 3D space, a system such as LERF, LangSplat, or ConceptGraphs can answer spatial text queries like "where is the chair in this 3D map?"—a thread explored further in Ch.13.
+The first is open-vocabulary scene understanding. In unpredictable living spaces such as homes or offices, robots encounter many objects absent from any predefined catalog. Combining CLIP, GroundingDINO, and SAM lets a system recognize objects freely without a fixed class list and build pipelines that navigate to a target location from natural-language commands such as `"navigate to the red chair"`.
+
+A similar principle enables zero-shot semantic segmentation. Instead of collecting fresh pixel-level labels whenever entering a new worksite, the pipeline uses SAM to extract boundary masks for all objects in the scene, crops each masked region, and assigns a class name or description with CLIP.
+
+Another common pattern is **dense features for SLAM**, which improves geometric tracking stability. Classical SLAM relies on local keypoints such as ORB or SIFT and easily loses track in textureless regions. Feeding DINOv2's dense features into the keypoint extraction and matching stage incorporates broader visual context and semantic cues around each pixel, keeping SLAM tracking robust in difficult scenes.
+
+Finally, 3D scene understanding lifts semantic information from 2D VFM outputs into 3D space. CLIP or DINOv2 features extracted across multiple viewpoints are projected and embedded into 3D map representations such as NeRF, 3D Gaussian Splatting (3DGS), or 3D scene graphs. With semantics stored in the 3D map, a robot can locate 3D coordinates directly from a text query such as "where is the chair in this space?". LERF, LangSplat, and ConceptGraphs are representative systems built on this idea.
 
 > **Further reading**
-> - [Kerr et al., "LERF: Language Embedded Radiance Fields" (2023)](https://arxiv.org/abs/2303.09553) — work that embeds CLIP features into NeRF. A representative example of Spatial AI.
-> - [Tschernezki et al., "Neural Feature Fusion Fields: 3D Distillation of Self-Supervised 2D Image Representations" (2022)](https://arxiv.org/abs/2209.03494) — early work on lifting 2D features into 3D.
-> - [Papers With Code — 3D Scene Understanding](https://paperswithcode.com/task/3d-scene-understanding) — latest research trends.
+> - [Kerr et al., "LERF: Language Embedded Radiance Fields" (2023)](https://arxiv.org/abs/2303.09553) — trains CLIP features alongside NeRF to locate 3D positions from text.
+> - [Tschernezki et al., "Neural Feature Fusion Fields: 3D Distillation of Self-Supervised 2D Image Representations" (2022)](https://arxiv.org/abs/2209.03494) — early work distilling 2D self-supervised features into a 3D representation.
+> - [Papers With Code — 3D Scene Understanding](https://paperswithcode.com/task/3d-scene-understanding) — Papers With Code shut down in 2025 (Ch.20 §20.4); this URL now redirects to Hugging Face's trending papers list.
 
 ---
 
 ## 11.4 Lightweight Models and Edge Deployment
 
-Deploying VFMs inside a robot's Local Module runs straight into hardware limits. Because foundation models carry hundreds of millions of parameters, their memory footprint and compute cost are high: a ViT-B-class backbone runs comfortably on a desktop GPU, yet hitting real-time deadlines on embedded onboard hardware alongside planning and control is far harder. Every task also carries a different latency budget—image retrieval, map updates, and high-rate manipulation cannot share the same timing allowance—so model compression and edge deployment determine whether a strong paper model actually runs on a physical robot.
+No matter how versatile a VFM is, it stays unusable in the field if it misses deadlines on a robot's limited onboard computer. Holding hundreds of millions of parameters gives these models a large memory footprint and heavy compute load. Even a ViT-B-class model runs comfortably on a desktop workstation GPU, whereas a field robot must share a tight power and memory budget with control, path planning, and sensor processing. Required frame rates and latency budgets also vary widely across tasks, from object search and map updates to high-rate manipulation. Meeting those real-time constraints calls for model compression and edge deployment optimization.
 
 Three primary compression techniques trade off accuracy, engineering effort, and runtime speedup in different ways:
 
 | Technique | Description |
 |------|------|
-| **Distillation** | transfer knowledge from a large model to a small one |
-| **Quantization** | reduce precision from FP32 → INT8/INT4 |
-| **Pruning** | remove unimportant weights |
+| Quantization | lower numerical precision from FP32 to INT8/INT4 |
+| Pruning | remove weights with small contributions |
+| Distillation | train a small model to match a large model's outputs |
 
-Quantization preserves the existing network structure and is therefore the easiest to apply. Pruning removes redundant weights to reduce actual compute, though it can degrade accuracy if pushed too aggressively. Distillation achieves the largest speedups by training a compact student architecture from scratch, at the cost of higher training overhead.
+Ordered from easiest to apply, each technique brings distinct trade-offs. **Quantization** is the simplest starting point because it lowers the numerical precision of weights and activations without altering the network architecture. **Pruning** first requires a criterion for deciding which weights to drop. Even then, hardware compute drops only under structured pruning, which removes whole channels or blocks rather than deleting individual weights sparsely. **Distillation** achieves the highest compression ratios by designing a smaller, faster student architecture from scratch, at the cost of training that student separately.
 
-In practice, teams pair these techniques with purpose-built lightweight variants—such as **FastSAM** (a YOLO-based re-implementation of SAM), **MobileSAM**, and **EfficientViT-SAM**—and compile them onto target runtimes including **TensorRT** (optimized for NVIDIA GPUs), **ONNX Runtime** (cross-platform), and **TFLite** (mobile and embedded targets). A typical deployment workflow exports a PyTorch model to ONNX before building a TensorRT engine:
+In robotics, practitioners also frequently adopt pre-compressed **lightweight VFMs**. Within the SAM family, **FastSAM**, **MobileSAM**, and **EfficientViT-SAM** are widely used. FastSAM replaces SAM's segmentation pipeline with a YOLOv8-seg architecture for much higher speed. MobileSAM distills SAM by swapping its heavy image encoder for a small ViT, whereas EfficientViT-SAM replaces the encoder with an EfficientViT backbone.
+
+After compressing a model, running it at maximum speed on an embedded robot board requires an inference engine. Major edge deployment runtimes include **TensorRT**, **ONNX Runtime**, and **TFLite** (renamed **LiteRT** in September 2024). TensorRT fuses graphs and optimizes numerical precision for NVIDIA GPUs, ONNX Runtime executes ONNX-format models consistently across diverse hardware and operating systems, and TFLite targets mobile and embedded devices. Below is a typical conversion workflow that exports a PyTorch model to ONNX and compiles a TensorRT engine:
 
 ```python
 # TensorRT conversion example (PyTorch → ONNX → TensorRT)
@@ -207,36 +235,38 @@ torch.onnx.export(model, dummy_input, "model.onnx")
 # trtexec --onnx=model.onnx --saveEngine=model.trt --fp16
 ```
 
-On NVIDIA Jetson platforms, TensorRT is one standard inference backend, though FP16 or INT8 latency, memory consumption, and task-metric shifts depend heavily on the model graph, input resolution, batch size, Jetson power mode, and TensorRT/CUDA versions. Always benchmark against an FP32 baseline on the exact target hardware and validation split, and when using INT8, run calibration on representative data followed by a fresh accuracy check.
+On NVIDIA Jetson platforms, using TensorRT as the inference backend in this way is standard. However, actual gains and losses in latency, memory usage, and task accuracy under FP16 or INT8 vary widely. They depend heavily on the model's compute graph, input resolution, batch size, Jetson power mode, and TensorRT or CUDA versions. Rather than relying on spec-sheet numbers alone, benchmark directly on the target deployment hardware against an FP32 baseline using the same validation set. When using INT8 quantization, calibrate activation scales using representative data from the deployment input distribution and recheck whether accuracy drops.
 
 > **Further reading**
 > - [NVIDIA TensorRT documentation](https://docs.nvidia.com/deeplearning/tensorrt/) — TensorRT usage and optimization guide.
-> - [ONNX Runtime](https://onnxruntime.ai/) — cross-platform inference optimization.
-> - [MobileSAM GitHub](https://github.com/ChaoningZhang/MobileSAM) — mobile-lightweight version of SAM.
-> - [FastSAM GitHub](https://github.com/CASIA-IVA-Lab/FastSAM) — YOLO-based lightweight SAM.
-> - [NVIDIA Jetson AI Courses](https://developer.nvidia.com/embedded/learn/jetson-ai-certification-programs) — edge deployment practice.
+> - [ONNX Runtime](https://onnxruntime.ai/) — inference engine used across multiple platforms.
+> - [MobileSAM GitHub](https://github.com/ChaoningZhang/MobileSAM) — SAM compressed for mobile devices.
+> - [FastSAM GitHub](https://github.com/CASIA-LMC-Lab/FastSAM) — YOLO-based replacement for SAM.
+> - [NVIDIA Jetson Tutorials](https://developer.nvidia.com/embedded/learn/tutorials) — collection of Jetson tutorials.
 
 ---
 
 ## 11.5 Advanced: VFM Fine-tuning and Adaptation
 
-Zero-shot VFM inference works remarkably well on natural web-like scenes, yet accuracy drops sharply in specialized domains such as medical, satellite, or underwater imagery. Adapting a model by updating all hundreds of millions of parameters is expensive in both GPU memory and labeled data. **Parameter-efficient fine-tuning (PEFT)** resolves this bottleneck by freezing most of the pretrained backbone and updating only a tiny subset of parameters while approaching full fine-tuning quality.
+Even after compressing a VFM for deployment on a robot, zero-shot performance can fall short in specialized environments whose image distribution diverges sharply from internet natural images. Updating all hundreds of millions of parameters via full fine-tuning, however, demands excessive GPU memory and labeled data. **Parameter-efficient fine-tuning (PEFT)** resolves this tradeoff by updating only a tiny fraction of parameters while approaching full fine-tuning accuracy.
 
-The table below compares five common adaptation strategies across parameter budget, accuracy, memory footprint, and implementation complexity:
+The table below compares adaptation strategies across training cost and performance:
 
 | Strategy | Fraction of trained params | Performance | GPU memory | Application difficulty |
 |------|-------------------|------|-----------|------------|
-| **Full fine-tuning** | 100% | best (given enough data) | very high | low |
-| **Linear probing** | <1% (head only) | low | low | very low |
-| **LoRA** | 0.1~1% | high | low | moderate |
-| **Adapter** | 1~5% | high | moderate | moderate |
-| **Prompt tuning** | <0.1% | moderate | low | high |
+| Full fine-tuning | 100% | best (given enough data) | very high | low |
+| Linear probing | <1% (head only) | low | low | very low |
+| LoRA | 0.1~1% | high | low | moderate |
+| Adapter | 1~5% | high | moderate | moderate |
+| Prompt tuning | <0.1% | moderate | low | high |
 
-**LoRA (Low-Rank Adaptation)** freezes a pretrained weight matrix $\mathbf{W}$ and learns a compact low-rank update alongside it:
+Among these methods, **Low-Rank Adaptation (LoRA)** is the most widely used. LoRA keeps the large pretrained weight matrix $\mathbf{W}$ frozen and, instead of learning the full weight update directly, approximates it as the product of two thin low-rank matrices:
 
 $$\mathbf{W}' = \mathbf{W} + \Delta\mathbf{W} = \mathbf{W} + \mathbf{B}\mathbf{A}$$
 
-Here $\mathbf{W}$ is a $d \times d$ matrix, $\mathbf{B}$ is $d \times r$, and $\mathbf{A}$ is $r \times d$ with rank $r \ll d$. Instead of updating all $d^2$ entries of $\mathbf{W}$, training updates only $2dr$ parameters: for $d = 768$ and $r = 8$, the trainable count drops from 589,824 to 12,288 (about 2%). Using HuggingFace `peft`, LoRA attaches cleanly to a DINOv2 backbone:
+Here, for $\mathbf{W} \in \mathbb{R}^{d \times d}$, the factor matrices have shapes $\mathbf{B} \in \mathbb{R}^{d \times r}$ and $\mathbf{A} \in \mathbb{R}^{r \times d}$, with the rank chosen much smaller than the dimension ($r \ll d$). Factoring the update this way requires training only $2dr$ parameters instead of all $d^2$ parameters of $\mathbf{W}$: for $d = 768$ and $r = 8$, trainable parameters drop from 589,824 to 12,288, or roughly 2%.
+
+Using HuggingFace's `peft` library, LoRA attaches to attention layers of a ViT model such as DINOv2 in a few lines of code:
 
 ```python
 from peft import LoraConfig, get_peft_model
@@ -263,22 +293,23 @@ model.print_trainable_parameters()
 # Example output: trainable params: 589,824 || all params: 87,185,674 || trainable%: 0.68%
 ```
 
-Two alternative PEFT mechanisms trade off parameter count and inference cost differently:
-
-- **Adapter**: inserts small bottleneck modules between frozen Transformer blocks:
+**Adapter** is a method frequently compared with LoRA. It inserts a small bottleneck layer inside each Transformer block that briefly projects features down to a lower dimension and back up, training only this adapter layer while keeping the original weights frozen.
 
 ```
 Input → [Frozen Attention] → [Adapter: down_proj → ReLU → up_proj] → [Frozen FFN] → Output
 ```
 
-  Unlike LoRA—whose low-rank matrices merge directly into the pretrained weights after training for zero inference overhead—adapters introduce extra layers and therefore add slight latency at runtime.
-- **Prompt tuning**: leaves the network weights untouched and prepends learnable virtual tokens to the input—for example, Visual Prompt Tuning (VPT), which injects learnable tokens into every ViT layer. It offers the highest parameter efficiency, though accuracy typically trails LoRA.
+The two techniques differ clearly in inference speed. LoRA can merge $\mathbf{B}\mathbf{A}$ directly into the original weights $\mathbf{W}$ after training, adding zero extra computation at inference time. By contrast, an Adapter adds new layers in series along the network path, slightly increasing inference latency.
 
-When adapting **SAM** specifically to a new visual domain, practitioners either alter how prompts are supplied or adapt the encoder weights themselves:
+To reduce trainable parameters even further, **Prompt Tuning** leaves the model weights untouched and prepends learnable virtual tokens at the input stage, optimizing only those tokens. The representative method in vision, **Visual Prompt Tuning (VPT)**, comes in two variants: VPT-Shallow attaches prompt tokens only to the input of the first layer, whereas VPT-Deep inserts tokens into the input of every ViT layer. Among the methods in the table above, VPT has the fewest trainable parameters.
 
-1. **Grid prompt**: partition the image into an NxN grid and query every intersection as a point prompt.
-2. **Learned prompt generator**: train a lightweight auxiliary network that predicts point or box prompts directly from the input image.
-3. **LoRA + SAM**: apply LoRA to the heavy image encoder to learn domain-specific features while fine-tuning the lightweight mask decoder directly, as illustrated below:
+For models with specialized architectures such as SAM, domain adaptation works slightly differently. Adapting SAM to a new domain either automates how prompts are generated or fine-tunes the image encoder that extracts core features:
+
+1. **Grid prompt**: lay an N×N grid over the image and feed each grid point as a point prompt to segment all objects exhaustively.
+2. **Learned prompt generator**: train a small auxiliary network that takes the image and predicts valid point or box prompts automatically.
+3. **LoRA + SAM**: attach LoRA to the heavy image encoder to learn visual features suited to the new domain while updating the parameter-light mask decoder directly.
+
+The code below shows a conceptual example applying LoRA to SAM's image encoder while setting the lightweight mask decoder to full training:
 
 ```python
 # SAM + LoRA application example (conceptual)
@@ -300,30 +331,30 @@ for param in sam.mask_decoder.parameters():
     param.requires_grad = True
 ```
 
-To compare adaptation strategies fairly, evaluate them across a consistent protocol matrix covering baseline generality, data efficiency, upper-bound accuracy, and parameter efficiency:
+To select the method best suited to a target robot environment among these adaptation techniques, compare performance under a fair **evaluation protocol**:
 
 | Protocol | Description | Purpose of comparison |
 |---------|------|----------|
-| **Zero-shot** | evaluate without training | check the baseline generality of the VFM |
-| **Few-shot (1/5/10-shot)** | train with a small number of samples per class | compare data efficiency |
-| **Full fine-tune** | use the full training set | check the upper bound |
-| **PEFT (LoRA, etc.)** | train with few parameters | efficiency-performance trade-off |
+| Zero-shot | evaluate directly without training | check how well it performs without extra training |
+| Few-shot (1/5/10-shot) | train with a few samples per class | compare performance with small data |
+| Full fine-tune | train all parameters on the full training set | check performance upper bound |
+| PEFT (LoRA, etc.) | train only a subset of parameters | trade-off between training cost and performance |
 
-Controlled comparisons must hold the backbone, data split, and augmentation pipeline fixed across methods. Because few-shot runs exhibit high variance across random seeds, report mean and standard deviation over 3–5 independent repetitions.
+For a fair comparison across methods, hold the backbone model, data split, and augmentation conditions identical. In few-shot evaluation on tiny datasets, scores fluctuate heavily depending on which samples the random seed draws. Report the mean and standard deviation across at least 3–5 repeated runs.
+
+VFMs along with these compression and adaptation techniques enable a robot to recognize and segment objects and scenes accurately even in unfamiliar environments. Yet completing physical tasks requires turning perception into motion: reaching with an arm or driving wheels. Vision-Language-Action (VLA) models and embodied AI, which connect visual and language understanding directly to physical robot actions, are the subject of Ch.12.
 
 > **Further reading**
-> - [Hu et al., "LoRA: Low-Rank Adaptation of Large Language Models" (2022)](https://arxiv.org/abs/2106.09685) — the original LoRA paper (for LLMs, but directly applicable to ViTs).
+> - [Hu et al., "LoRA: Low-Rank Adaptation of Large Language Models" (2022)](https://arxiv.org/abs/2106.09685) — the original LoRA paper (for LLMs, but the same approach applies to ViT attention layers).
 > - [HuggingFace PEFT library](https://github.com/huggingface/peft) — implementations of LoRA, Adapter, and other PEFT methods.
 > - [Chen et al., "SAM Fails to Segment Anything? — SAM-Adapter" (2023)](https://arxiv.org/abs/2304.09148) — a case study of SAM domain adaptation.
 
 ---
 
 > **Technical Timeline: Vision Foundation Models**
-> - **2021**: CLIP (OpenAI) trains a shared embedding on 400M image-text pairs and demonstrates zero-shot classification, while DINO (ICCV 2021) establishes the potential of self-supervised ViTs.
-> - **2022**: Self-supervised pretraining methods such as Masked Autoencoders (MAE, CVPR 2022) gain wide adoption.
-> - **2023**: SAM (Segment Anything Model), trained on 11M images and 1.1B masks, brings foundation-model generality to promptable segmentation, and DINOv2 sets a new standard for self-supervised vision features.
-> - **2024**: VFM capabilities broaden rapidly through SAM2 (video segmentation), Depth Anything V2 (metric depth), and Florence-2 (unified vision tasks), alongside active work on lightweight compression and edge deployment.
-> - **2025~**: 3D extensions of VFMs and multimodal unification accelerate toward single foundation models spanning detection, segmentation, depth, and tracking, establishing VFMs as the standard robotics perception backbone.
-> - **Recent direction**: Zero-shot transfer motivates adopting foundation models in robot perception, with systems such as NLMap and ConceptGraphs combining CLIP, SAM, and DINOv2 for open-vocabulary scene understanding; on physical robots, lightweight variants such as FastSAM and MobileSAM must still be benchmarked jointly for latency and accuracy.
-
-With VFMs supplying open-vocabulary visual perception, the next step is closing the loop from perception and language instructions to physical motion—the domain of Vision-Language-Action models and embodied AI in Ch.12.
+> - **2021**: OpenAI released CLIP (§11.2.3). In the same year, DINO (ICCV 2021) reported that object boundaries emerge in the attention maps of self-supervised ViTs.
+> - **2022**: Masked image modeling pretraining methods such as MAE (CVPR 2022) appeared.
+> - **2023**: SAM, trained on 11M images (§11.2.2), and DINOv2 were both released. Florence-2, which handles multiple vision tasks via text prompts, appeared on arXiv in November 2023 and was published at CVPR 2024.
+> - **2024**: SAM2 for video segmentation and Depth Anything V2 were released.
+> - **2025**: Meta released DINOv3 in August, self-supervised on 1.7B images, and SAM 3 in November. SAM 3 segments and tracks all instances of a concept specified by a short noun phrase or exemplar image across images and video.
+> - **Robot perception**: Systems such as NLMap and ConceptGraphs combine outputs from models like CLIP and SAM for open-vocabulary recognition. When deploying onto robots, latency and accuracy of lightweight variants such as FastSAM and MobileSAM are benchmarked together.

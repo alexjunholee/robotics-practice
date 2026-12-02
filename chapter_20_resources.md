@@ -1,10 +1,10 @@
 # 19장 추천 자료
 
-도구와 환경이 손에 익었다면 이제 본격적으로 배경지식을 쌓고 최신 연구를 따라갈 차례다. 이 장에서는 Spatial AI와 로보틱스를 공부할 때 길잡이가 되어 줄 교과서, 온라인 강의, 유튜브 채널, 필독 논문, GitHub 저장소를 주제별로 모았다. 목록이 방대하므로 처음부터 끝까지 훑으려 하기보다, 19.7절의 수준별 학습 경로를 먼저 확인해 지금 자신에게 필요한 자료부터 골라 보기를 권한다.
+도구와 환경이 손에 익었다면 배경지식을 다지고 최신 연구를 따라가야 한다. 아래에 주제별로 정리한 교과서, 온라인 강의, 유튜브 채널, 필독 논문, GitHub 저장소는 분량이 꽤 많다. 처음부터 끝까지 훑으려 하기보다, 19.7절의 수준별 학습 경로를 먼저 확인해 지금 자신에게 필요한 자료부터 골라 보기를 권한다.
 
 ## 19.1 교과서
 
-교과서는 첫 페이지부터 정독하기보다, 연구나 구현 도중 원리가 막힐 때마다 꺼내 보는 기준서로 삼을 때 빛을 발한다.
+교과서는 첫 페이지부터 정독하기보다, 연구나 구현 도중 막히는 부분이 나올 때마다 꺼내 보는 기준서로 삼는 편이 좋다.
 
 ### Computer Vision
 
@@ -42,9 +42,8 @@
 
 **Dive into Deep Learning** (d2l.ai)
 - 이론 설명과 실행 코드를 나란히 두고 배우는 실습 중심 교재다.
-- 무료 인터랙티브 웹북 형태로 제공된다.
+- PyTorch, TensorFlow, JAX 버전을 모두 지원하는 무료 인터랙티브 웹북이다.
 - 링크: https://d2l.ai/
-- PyTorch, TensorFlow, JAX 버전을 모두 지원한다.
 
 ### 수학 보충
 
@@ -59,7 +58,7 @@
 
 ## 19.2 온라인 강의
 
-책의 수식이 눈에 잘 들어오지 않거나 코드 실습 감각을 먼저 익히고 싶다면, 잘 구성된 대학 강의를 함께 들으면 훨씬 빨리 감을 잡을 수 있다.
+책의 수식이 눈에 잘 들어오지 않거나 코드 실습부터 익히고 싶다면, 잘 구성된 대학 강의를 함께 들으면 흐름을 훨씬 빨리 잡을 수 있다.
 
 ### Computer Vision
 
@@ -90,8 +89,8 @@
 ### ROS
 
 **ROS2 공식 튜토리얼**
-- 링크: https://docs.ros.org/en/humble/Tutorials.html (Humble 기준)
-- Jazzy나 Lyrical 등 다른 배포판을 쓴다면 문서 상단의 버전 메뉴에서 해당 배포판을 선택한다.
+- 아래 링크는 Humble 문서를 기준으로 한다. Jazzy나 Lyrical 등 다른 배포판을 쓴다면 문서 상단의 버전 메뉴에서 해당 배포판을 선택한다.
+- 링크: https://docs.ros.org/en/humble/Tutorials.html (Humble)
 
 **The Construct** (온라인 플랫폼)
 - 브라우저 환경에서 실습할 수 있는 ROS 전문 강의 플랫폼이다.
@@ -139,7 +138,7 @@
 
 ### 어떻게 읽을 것인가?
 
-논문 한 편을 붙잡고 첫 줄부터 마지막 줄까지 정독하다 보면 금세 지치기 쉽다. 논문을 고르는 기준부터 Keshav의 3-pass 읽기, 5 Cs 정리, reviewer 관점, CCC 렌즈까지 실전 독법은 [「연구노트」 6–15장 — 읽기](../research-notes/guide.html#chapter-6)에서 체계적으로 다룬다.
+논문 한 편을 붙잡고 첫 줄부터 마지막 줄까지 정독하다 보면 금세 지치기 쉽다. 실전 독법은 [「연구노트」 6–15장 — 읽기](../research-notes/guide.html#chapter-6)에서 체계적으로 다룬다. 논문을 고르는 기준부터 Keshav의 3-pass 읽기, 5 Cs 정리, reviewer 관점, CCC 렌즈까지 한데 모아 정리해 두었다.
 
 ### 필독 논문 리스트
 
@@ -165,12 +164,12 @@
 - SAM (Segment Anything): Kirillov et al., 2023 — [arXiv:2304.02643](https://arxiv.org/abs/2304.02643)
 - DINOv2: Oquab et al., TMLR 2024 — [arXiv:2304.07193](https://arxiv.org/abs/2304.07193)
 
-**2023–2024 논문**:
+**최근 동향**:
 - RT-2: Brohan et al., CoRL 2023 — [arXiv:2307.15818](https://arxiv.org/abs/2307.15818)
 - 3D Gaussian Splatting: Kerbl et al., SIGGRAPH 2023 — [arXiv:2308.04079](https://arxiv.org/abs/2308.04079)
 - Depth Anything: Yang et al., 2024 — [arXiv:2401.10891](https://arxiv.org/abs/2401.10891)
 
-> 논문을 검색할 때는 주로 [Google Scholar](https://scholar.google.com/), [Semantic Scholar](https://www.semanticscholar.org/), [arXiv](https://arxiv.org/)를 활용한다. 벤치마크 순위와 코드 링크를 함께 묶어 보여주던 Papers With Code는 2025년에 문을 닫았으며, 현재 해당 주소로 접속하면 Hugging Face로 연결된다.
+> 논문을 검색할 때는 주로 [Google Scholar](https://scholar.google.com/), [Semantic Scholar](https://www.semanticscholar.org/), [arXiv](https://arxiv.org/)를 활용한다. 벤치마크 순위와 코드 링크를 함께 묶어 보여 주던 Papers With Code는 2025년에 문을 닫았다. 현재 해당 주소로 접속하면 Hugging Face로 연결된다.
 
 ### 논문 작성 도구
 
@@ -187,7 +186,7 @@
 
 ## 19.5 주요 학회
 
-논문을 읽고 투고할 곳을 정할 때는 각 학회의 성격과 심사 흐름을 먼저 파악해야 한다. 컴퓨터 비전·로보틱스·자율주행 주요 학회의 특징은 [「연구노트」 34장 학회 준비](../research-notes/guide.html#chapter-34)의 *분야별 학회 reference* 표에 정리해 두었고, 발표 준비 요령도 같은 장에서 함께 다룬다.
+논문을 읽고 투고할 곳을 정할 때는 각 학회의 성격과 심사 흐름을 먼저 파악해야 한다. 컴퓨터 비전·로보틱스·자율주행 주요 학회의 특징은 [「연구노트」 34장 학회 준비](../research-notes/guide.html#chapter-34)의 *분야별 학회 reference* 표에서 확인할 수 있다. 발표 준비 요령도 같은 장에서 함께 다룬다.
 
 ## 19.6 유용한 GitHub 저장소
 
@@ -218,7 +217,7 @@ https://github.com/spla-tam/SplaTAM
 ### Deep Learning
 
 ```
-# Ultralytics YOLO — YOLOv8·YOLO11 등, 가장 쓰기 쉬운 detection 프레임워크
+# Ultralytics YOLO — YOLOv8·YOLO11 등을 지원하는 detection 프레임워크
 https://github.com/ultralytics/ultralytics
 
 # HuggingFace Transformers — NLP/Vision 모델 허브
@@ -303,7 +302,7 @@ https://github.com/MrNeRF/awesome-3D-gaussian-splatting
 
 ## 19.7 추천 학습 경로
 
-1.4절에서 짚은 전체 흐름을 바탕으로, 입문·중급·고급 세 단계에 맞춰 무엇을 어떤 순서로 공부할지 구체적인 자료와 함께 정리했다. 각 단계마다 목표와 추천 자료, 직접 손으로 익힐 실습 과제, 그리고 다음 단계로 넘어갈 기준(마일스톤)을 함께 두었다.
+1.4절에서 짚은 전체 흐름에 맞춰 입문·중급·고급 세 단계로 학습 순서를 나눌 수 있다. 각 단계는 목표, 추천 자료, 직접 손으로 익힐 실습 과제, 다음 단계로 넘어갈 기준(마일스톤)으로 이어진다.
 
 ### 입문 단계 (1~3개월)
 
@@ -392,7 +391,7 @@ Git 사용법                      포인트 클라우드 (Open3D)           논
 
 ## 19.8 연구 실전
 
-*대학원 수준.* 본격적인 연구 단계에 들어가면 코드를 짜는 일만큼이나 논문을 읽고 쓰고, 실험을 설계하고, 학회에서 발표하며, 동료 심사에 참여하는 일이 중요해진다. 논문 작성과 학회 활동 전반은 [research-notes](../research-notes/guide.html)에서, 박사과정의 장기 운영 전략은 [grad-notes](../grad-notes/guide.html)에서 더 깊이 다룬다.
+*대학원 수준.* 본격적인 연구 단계에 들어가면 코드를 짜는 일만큼이나 논문을 읽고 쓰고, 실험을 설계하고, 학회에서 발표하며, 동료 심사에 참여하는 일이 중요해진다. 논문 작성과 학회 활동 전반은 [「연구노트」](../research-notes/guide.html)에서 더 깊이 다룬다. 박사과정의 장기 운영 전략은 [「대학원노트」](../grad-notes/guide.html)에서 찾을 수 있다.
 
 ### 19.8.0 연구자 마인드셋
 
@@ -405,19 +404,19 @@ Git 사용법                      포인트 클라우드 (Open3D)           논
 
 ### 19.8.1 논문 쓰기
 
-표준 논문 구조는 Abstract → Introduction → Related Work → Method → Experiments → Conclusion으로 이어진다. 이 구조는 [「연구노트」 Part 2 — 쓰기](../research-notes/guide.html#chapter-16)에, 서론에서 문제 정의·기존 한계·접근·기여(contribution)를 설득력 있게 엮는 법은 [「연구노트」 23장 서론](../research-notes/guide.html#chapter-23)에 자세히 정리되어 있다.
+표준 논문 구조는 Abstract → Introduction → Related Work → Method → Experiments → Conclusion으로 이어진다. 전체 구조와 글의 뼈대를 잡는 법은 [「연구노트」 Part 2 — 쓰기](../research-notes/guide.html#chapter-16)에서 설명한다. 서론에서 문제 정의·기존 한계·접근·기여(contribution)를 설득력 있게 엮는 요령은 [「연구노트」 23장 서론](../research-notes/guide.html#chapter-23)에 자세히 나와 있다.
 
 ### 19.8.2 실험 설계와 Ablation
 
-SLAM과 컴퓨터 비전 실험은 핵심 아이디어 하나만 좋아서는 설득력을 얻기 어렵다. 각 구성 요소의 효과를 떼어 내 확인하는 ablation study, 변인 통제, 반복 실험이 반드시 뒤따라야 한다. 이때 비교 대상 모델들은 반드시 같은 데이터, 같은 split, 같은 하드웨어 조건에서 평가해야 한다. 다른 논문에 적힌 기준선(baseline) 숫자를 그대로 옮겨 적으면 실행 환경과 전처리 조건이 달라 공정한 비교로 인정받기 어렵다.
+SLAM과 컴퓨터 비전 실험은 핵심 아이디어 하나만 좋아서는 설득력을 얻기 어렵다. 각 구성 요소의 효과를 떼어 내 확인하는 ablation study, 변인 통제, 반복 실험이 뒤따라야 한다. 이때 비교 대상 모델들은 반드시 같은 데이터, 같은 split, 같은 하드웨어 조건에서 평가해야 한다. 다른 논문에 적힌 기준선(baseline) 숫자를 그대로 옮겨 적으면 실행 환경과 전처리 조건이 달라 공정한 비교로 인정받기 어렵다.
 
 ### 19.8.3 학회 발표
 
-발표 길이에 따른 슬라이드 구성과 5분·20분 발표 전략은 [「연구노트」 34장 학회 준비](../research-notes/guide.html#chapter-34)에서, 학회장에서 다른 연구자에게 처음 말을 거는 30초 요령은 [35장](../research-notes/guide.html#chapter-35)에서 살펴볼 수 있다.
+발표 길이에 따라 슬라이드를 짜고 5분·20분 발표 전략을 세우는 방법은 [「연구노트」 34장 학회 준비](../research-notes/guide.html#chapter-34)에 정리되어 있다. 학회장에서 다른 연구자에게 처음 말을 거는 30초 요령은 [35장](../research-notes/guide.html#chapter-35)을 참고하면 된다.
 
 ### 19.8.4 논문 리뷰 — Peer Review
 
-남의 논문을 건설적으로 비평하는 눈은 내 논문을 단단하게 만드는 훈련이기도 하다. 심사위원 관점에서 논문을 읽고 피드백을 작성하는 법은 [「연구노트」 10장 심사위원으로 읽기](../research-notes/guide.html#chapter-10)에서, 리뷰어 질문에 논리적으로 대응하는 rebuttal 작성법은 [「연구노트」 32장 개정과 답변서](../research-notes/guide.html#chapter-32)에서 다룬다.
+남의 논문을 건설적으로 비평하는 눈은 내 논문을 단단하게 만드는 훈련이기도 하다. 심사위원 관점에서 논문을 읽고 피드백을 작성하는 법은 [「연구노트」 10장 심사위원으로 읽기](../research-notes/guide.html#chapter-10)에서 익힐 수 있다. 리뷰어 질문에 논리적으로 대응하는 rebuttal 작성법은 [「연구노트」 32장 개정과 답변서](../research-notes/guide.html#chapter-32)에 나와 있다.
 
 ### 19.8.5 도구
 
@@ -434,7 +433,7 @@ SLAM과 컴퓨터 비전 실험은 핵심 아이디어 하나만 좋아서는 �
 
 논문 읽기와 글쓰기의 핵심 원칙을 압축한 고전 글과 강연도 함께 권한다.
 
-> 추천 자료:
+> **추천 자료**
 > - [How to Write a Great Research Paper (Simon Peyton Jones, Microsoft Research)](https://www.microsoft.com/en-us/research/academic-program/write-great-research-paper/) — 논문 쓰기의 고전 강연
 > - [How to Read a Paper (S. Keshav)](http://ccr.sigcomm.org/online/files/p83-keshavA.pdf) — 3-pass reading method
 > - [Tips for Writing Technical Papers (Jennifer Widom, Stanford)](https://cs.stanford.edu/people/widom/paper-writing.html) — 간결한 실전 조언

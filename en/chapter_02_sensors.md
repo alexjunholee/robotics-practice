@@ -1,35 +1,39 @@
 # Ch.2 — Sensors
 
-In Ch.1, we saw that physical-world uncertainty separates robotics from pure software. Every perception and estimation algorithm begins with sensors—the hardware interface between the robot and its surroundings—so selecting the right sensor suite and designing algorithms that tolerate real-world noise both depend on understanding how each sensor actually works.
+In Ch.1, we saw that physical-world uncertainty stems from multiple sources, and sensors serve as the first gateway through which a robot measures its surroundings. Different sensors measure light, radio waves, or inertial forces, and each relies on a distinct physical principle with its own error pattern. Choosing an appropriate sensor suite and designing algorithms that tolerate real-world noise both start with understanding how each device works.
 
-When a SLAM pipeline loses tracking in the field, diagnosing whether the failure started with rolling-shutter distortion, a low-reflectance LiDAR surface, or uncalibrated IMU bias requires knowing each sensor's physical measurement principle and error model. Those characteristics define the exact data stream—and failure modes—that every downstream estimation algorithm receives.
+When a SLAM pipeline loses tracking in the field, that same foundation guides diagnosis. Engineers must determine whether the failure began with camera rolling-shutter distortion, a low-reflectance LiDAR surface, or uncalibrated IMU bias drift. Sensor characteristics determine both the data stream and the failure modes that every downstream estimation algorithm receives.
 
 ## 2.1 Camera
 
-Cameras capture color and visual texture at high spatial resolution, making them indispensable for object recognition, semantic understanding, and visual SLAM. Yet "camera" covers several distinct sensing architectures—monocular, stereo, RGB-D, and event cameras—that trade off direct depth measurement, temporal resolution, power, and sensitivity to lighting.
+Cameras capture color and fine visual texture at the highest spatial resolution. Yet a single standard camera projects a 3D scene onto a 2D plane without directly reporting range, and image quality degrades under extreme speeds or sudden lighting changes. Robotics divides cameras into four main branches (monocular, stereo, RGB-D, and event cameras) based on how they recover depth and respond to light and time.
 
 ### 2.1.1 Monocular Camera
 
 A monocular camera is the simplest visual sensor, using a single lens and image sensor to project a 3D scene onto a 2D pixel grid. Because it captures rich color and texture at low cost and weight, it is a workhorse for visual SLAM, object detection, and semantic scene understanding.
 
-However, projecting 3D points onto a single 2D image collapses depth along each viewing ray: a small toy nearby and a large building far away can occupy the exact same pixels. That is why a single frame cannot recover metric depth on its own, and why monocular depth estimation or Structure from Motion (SfM) must infer scene geometry from motion parallax or learned visual cues—leaving absolute scale ambiguous unless resolved by stereo baselines, depth sensors, or an IMU.
+However, a single image from a monocular camera lacks **depth** information because all 3D points along a viewing ray project onto the same pixel on the image plane. This produces **scale ambiguity**: a small toy car right in front of the lens and a real car parked down the road can occupy the exact same size on screen. Recovering 3D distance from a monocular camera alone therefore requires learned monocular depth estimation models or Structure from Motion (SfM), which reconstructs geometry by combining images across multiple viewpoints as the camera moves.
+
+When selecting a monocular camera in practice, pay close attention to **shutter type** alongside resolution, frame rate, and field of view (FoV). Unlike a global shutter that exposes every pixel simultaneously, many low-cost cameras use a rolling shutter that exposes rows sequentially from top to bottom with a slight time offset. That offset goes unnoticed when the robot moves slowly. During rapid rotation or vibration on a drone or fast vehicle, however, vertical poles skew diagonally and visual SLAM alignment accuracy drops sharply.
+
+The main trade-offs and practical specifications of a monocular camera are as follows.
 
 **Pros**:
 - Inexpensive, compact, and lightweight
 - Rich color and texture detail
-- High spatial resolution
+- High spatial resolution compared with other range sensors
 
 **Cons**:
-- Cannot measure metric depth directly from a single image
-- Scale ambiguity: real-world object size and trajectory scale cannot be determined without external cues
+- Cannot measure absolute depth from a single image
+- Scale ambiguity: real-world metric size cannot be determined without external references (such as an IMU, wheel encoders, or known object sizes)
 
 **Key specifications**:
 - Resolution: 720p, 1080p, 4K, etc.
-- Frame rate: 30fps, 60fps, 120fps, etc.
-- Field of View (FoV): narrow FoV vs. wide FoV (fisheye)
-- Global shutter (exposes all pixels simultaneously) vs. rolling shutter (scans line by line, causing geometric skew during fast motion)
+- Frame rate: 30 fps, 60 fps, 120 fps, etc.
+- Field of View (FoV): standard narrow FoV to wide-angle (fisheye)
+- Shutter type: global shutter or rolling shutter
 
-Common hardware spans consumer webcams, industrial machine-vision cameras, and embedded modules:
+Representative cameras commonly used depending on application and budget include:
 
 ```
 Typical camera sensors:
@@ -38,17 +42,17 @@ Typical camera sensors:
 - Embedded: Raspberry Pi Camera, OAK-D
 ```
 
+To use monocular camera images for 3D geometric computation, you must first calibrate lens distortion and focal length numerically. The resources below cover everything from the pinhole camera model to hands-on calibration.
+
 > **Further reading**
 > - [First Principles of Computer Vision — Camera Calibration / Uncalibrated Stereo](https://www.youtube.com/playlist?list=PL2zRqk16wsdoCCLpou-dGo7QQNks1Ppzo) — Columbia University Prof. Shree Nayar's lectures covering the pinhole camera model, intrinsic/extrinsic calibration, and stereo geometry.
 > - [OpenCV Camera Calibration Tutorial](https://docs.opencv.org/4.x/dc/dbb/tutorial_py_calibration.html) — Hands-on guide to calibrating camera intrinsics and lens distortion.
 
 ### 2.1.2 Stereo Camera
 
-A stereo camera recovers metric depth by placing two calibrated cameras side by side at a known separation (the baseline), mimicking human binocular vision. By finding the same physical point in both the left and right images, the horizontal pixel shift between them—called **disparity**—triangulates the point's 3D distance.
+Just as human eyes perceive depth, a stereo camera places two lenses side by side at a fixed separation (**baseline**) and computes depth via triangulation. By capturing left and right images simultaneously and measuring how far the same object shifts horizontally along the x-axis (**disparity**), the camera recovers distance. Epipolar geometry is used to find matching point pairs efficiently across the left and right views.
 
-Unlike active depth sensors that project infrared light, a passive stereo camera relies purely on ambient illumination. Because sunlight does not drown out a passive image the way it swamps active IR patterns or Time-of-Flight (ToF) pulses, stereo remains a primary way to obtain dense depth outdoors. Its geometry also ties directly to epipolar geometry, one of the core mathematical tools in multi-view vision.
-
-From similar triangles in a parallel stereo pair, depth is inversely proportional to disparity:
+In the standard parallel stereo configuration, depth is given by a simple proportionality relation:
 
 ```
 Depth (Z) = (focal_length × baseline) / disparity
@@ -57,22 +61,24 @@ Depth (Z) = (focal_length × baseline) / disparity
 - **Disparity**: the difference in x-coordinate of the same 3D point between the left and right images
 - **Baseline**: the physical distance between the optical centers of the two cameras
 
-Because disparity sits in the denominator, depth resolution drops rapidly as objects move farther away; extending the useful range requires widening the baseline or increasing focal length and image resolution. Matching corresponding pixels across both images also assumes visible surface texture—blank walls, glass, or uniform shadows give stereo matchers nothing distinctive to lock onto.
+The intuition behind this equation is straightforward. As an object gets closer to the camera, its horizontal shift (disparity) between the left and right views grows; as it moves farther away, disparity approaches zero. Widening the baseline keeps disparity large enough to measure reliably on distant objects, extending accurate range estimation farther out. Conversely, a narrow baseline lets pixel errors drown out small disparities at long range, degrading depth resolution rapidly.
+
+A stereo camera is a passive sensor that relies on ambient light rather than emitting infrared beams. Unlike the structured-light or ToF cameras covered next, it therefore produces stable depth outdoors even in bright sunlight. However, stereo matching must identify corresponding points between left and right images, so on textureless white walls or transparent glass, matching fails and depth drops out or spikes. High-resolution dense stereo matching is also computationally demanding.
 
 **Pros**:
 - Passive sensor (requires no active light emitter)
 - Works reliably in bright outdoor environments
-- Captures aligned RGB appearance and depth simultaneously
+- Captures color appearance and metric depth from a single system
 
 **Cons**:
-- Stereo matching fails on textureless or reflective surfaces (white walls, glass)
-- Higher computational cost for dense correspondence matching
-- Effective range and depth precision are constrained by the physical baseline
+- Stereo matching fails on textureless or transparent surfaces (white walls, glass)
+- High computational cost for finding left-right correspondences
+- Effective range and depth precision are tied to baseline size
 
-**Representative products**:
-- Intel RealSense D435/D455: pairs stereo IR cameras with an active IR pattern projector to assist matching on bland surfaces
-- ZED 2: wide baseline suited to longer-range outdoor depth
-- OAK-D: stereo pair with onboard edge AI inference
+Representative commercial stereo cameras differ in their design emphasis:
+- Intel RealSense D435/D455: pairs left and right IR cameras with an active IR pattern projector to assist matching on bland indoor walls
+- ZED 2: wide baseline suited to longer-range depth estimation
+- OAK-D: integrates a dedicated neural inference chip onboard the camera
 
 > **Further reading**
 > - [Cyrill Stachniss — Stereo Normal Case (5 Minutes with Cyrill)](https://www.youtube.com/watch?v=OpiqzVkwNz4) — Five-minute explanation of the geometry behind parallel (normal-case) stereo cameras.
@@ -83,7 +89,7 @@ Because disparity sits in the denominator, depth resolution drops rapidly as obj
 
 ### 2.1.3 RGB-D Camera
 
-An RGB-D camera outputs a standard color image alongside a per-pixel depth map directly from the sensor, sparing the host processor from running dense stereo matching from scratch. That convenience makes RGB-D cameras the most common starting point for indoor SLAM and 3D reconstruction experiments on a lab bench.
+When passive stereo struggles on textureless indoor walls, emitting light directly from the sensor offers a practical alternative. An RGB-D camera outputs a standard color image alongside a per-pixel depth map directly from the sensor, sparing the host processor from running dense stereo matching from scratch. Because it yields 3D point clouds immediately without manual stereo calibration or matching code, it is the most common starting point for tabletop manipulation and indoor SLAM prototyping.
 
 Still, RGB-D sensors achieve direct depth through active infrared illumination, and understanding *how* they emit and decode that light explains why they struggle outdoors or interfere when multiple units face the same scene. Three main designs dominate commercial hardware:
 
@@ -100,7 +106,7 @@ Still, RGB-D sensors achieve direct depth through active infrared illumination, 
 - Examples: Orbbec Astra
 
 **Active IR stereo method**:
-- Performs stereo matching between left and right infrared cameras while an IR projector adds artificial texture to featureless surfaces
+- Uses stereo triangulation between left and right infrared cameras as its core principle, supplemented in a hybrid design by an IR projector that casts a random dot pattern for matching even on textureless white walls. In bright outdoor sunlight, even when the IR pattern washes out, it can still fall back to operating like standard stereo using ambient light alone.
 - Examples: Intel RealSense D400 series
 
 The table below summarizes the practical trade-offs between the two pure active-sensing mechanisms, ToF and structured light:
@@ -109,14 +115,10 @@ The table below summarizes the practical trade-offs between the two pure active-
 |------|-----|------------------|
 | Outdoor use | Limited | Difficult |
 | Accuracy | Medium | High |
-| Range | 0.2-5m | 0.2-8m |
+| Range (example units) | 0.25–5.46 m (Azure Kinect, mode-dependent) | 0.6–8 m (Orbbec Astra) |
 | Multi-sensor | Possible with synchronization (staggered exposures); interference otherwise | Interference occurs |
 
-> **Further reading**
-> - [Intel RealSense — Depth Cameras D415 & D435](https://www.youtube.com/watch?v=A4Kjvosvx5I) — Intel's overview of how its active stereo and depth cameras operate.
-> - [Open3D RGB-D Reconstruction Tutorial](http://www.open3d.org/docs/release/tutorial/pipelines/rgbd_integration.html) — Hands-on tutorial for fusing RGB-D streams into 3D meshes and point clouds.
-
-To get an Intel RealSense camera streaming on Ubuntu 22.04, install the official SDK and verify the feed with the viewer tool:
+To get an Intel RealSense camera streaming on Ubuntu 22.04, install the official SDK following the steps below:
 
 **Installing the RealSense driver (Ubuntu 22.04)**
 
@@ -133,7 +135,8 @@ sudo apt-get install -y librealsense2-dkms librealsense2-utils librealsense2-dev
 realsense-viewer
 ```
 
-If you plan to ingest the RGB and depth topics inside ROS2, add the wrapper package as well:
+Once RGB and depth streams appear properly in `realsense-viewer`, install the ROS2 wrapper package to receive data as ROS2 topics:
+
 ```bash
 sudo apt install ros-humble-realsense2-camera
 ros2 launch realsense2_camera rs_launch.py
@@ -141,11 +144,17 @@ ros2 launch realsense2_camera rs_launch.py
 
 (Reference: [Jinyong Jeong's blog](https://jinyongjeong.github.io/2020/06/20/Realsense-Ubuntu-driver-%EC%84%A4%EC%B9%98/))
 
+For a deeper look at how RGB-D cameras operate internally and how to reconstruct 3D indoor scenes from captured depth streams, the resources below are helpful.
+
+> **Further reading**
+> - [Intel RealSense — Depth Cameras D415 & D435](https://www.youtube.com/watch?v=A4Kjvosvx5I) — Intel's overview of how its D415 and D435 depth cameras operate.
+> - [Open3D RGB-D Reconstruction Tutorial](https://www.open3d.org/docs/release/tutorial/pipelines/rgbd_integration.html) — Hands-on tutorial for fusing RGB-D streams into 3D meshes and point clouds.
+
 ### 2.1.4 Event Camera
 
-Conventional frame cameras expose every pixel simultaneously at fixed intervals (such as 30 or 60 Hz), which causes motion blur during agile flight or high-speed maneuvers and clips highlights or shadows in high-dynamic-range (HDR) lighting. An **event camera** takes a fundamentally different approach: each pixel operates independently and asynchronously emits an event only when it detects a **brightness change** (in log-intensity) exceeding a threshold.
+Conventional frame cameras capture every pixel simultaneously at fixed intervals (such as 30 or 60 Hz), whether the scene changes or not. As a result, they continuously output redundant data for static backgrounds while still suffering from motion blur during agile drone maneuvers. Extreme lighting contrasts, such as emerging from a dark tunnel into bright daylight, also blow out highlights or crush shadows.
 
-Because pixels fire continuously as edges move rather than waiting for a global shutter window, event cameras achieve microsecond temporal resolution with virtually no motion blur, alongside a dynamic range around 140 dB. The flip side is that a completely static camera viewing a static, evenly lit scene produces zero events, and standard frame-based computer vision pipelines cannot ingest sparse event streams without specialized representations or algorithms. For projects targeting agile drones or extreme HDR scenes, the Gallego et al. survey (TPAMI 2020) and the `rpg_dvs_ros` driver are the standard starting points.
+An **event camera** reverses this frame-based paradigm. Instead of polling the entire array periodically, each pixel independently monitors log-intensity brightness changes and fires asynchronously **the moment** a change crosses a threshold. With microsecond timing precision, even rapid motion traces crisp, blur-free event trajectories. For projects targeting agile flight or extreme high-dynamic-range (HDR) scenes, the Gallego et al. survey (TPAMI 2022) and the `rpg_dvs_ros` driver listed below provide a practical starting point.
 
 Rather than a 2D array of RGB intensities, the sensor outputs a continuous stream of 4-tuples:
 
@@ -170,38 +179,38 @@ Rather than a 2D array of RGB intensities, the sensor outputs a continuous strea
 **Representative products**:
 - Prophesee: high-resolution event sensors
 - iniVation: DAVIS (combines asynchronous event pixels with standard APS frames on one chip)
-- Samsung: mobile event sensor development
+- Samsung: DVS (Dynamic Vision Sensor)
 
 > **Further reading**
 > - [Davide Scaramuzza — Event Cameras: a New Way of Sensing (ICCP 2024 Keynote)](https://www.youtube.com/watch?v=0wGBpgIrd9M) — Overview keynote by Prof. Scaramuzza, a pioneer in event-based robotics.
-> - [Gallego et al. — Event-based Vision: A Survey (TPAMI 2020)](https://arxiv.org/abs/1904.08405) — Comprehensive survey of event-camera physics, representations, and algorithms.
+> - [Gallego et al. — Event-based Vision: A Survey (TPAMI 2022)](https://arxiv.org/abs/1904.08405) — Comprehensive survey of event-camera physics, representations, and algorithms.
 > - [rpg_dvs_ros — Event Camera ROS driver](https://github.com/uzh-rpg/rpg_dvs_ros) — Open-source ROS package for interfacing with event cameras.
 
 ## 2.2 LiDAR
 
-**LiDAR (Light Detection and Ranging)** measures distance directly by emitting laser pulses and timing their return—or, in frequency-modulated designs, measuring phase/frequency shifts. Depending on the scanning optics, a 2D LiDAR sweeps a single plane to return a planar range scan, whereas a 3D LiDAR sweeps multiple vertical beams or scan patterns to produce a metric 3D point cloud.
+Cameras offer strong color and texture representation, but consistently extracting accurate metric distances to objects tens of meters away in dark nights or deep shadows is difficult. **LiDAR** (Light Detection and Ranging) gives up color information and instead emits laser pulses directly, timing their return to measure precise 3D points.
 
-Whereas passive monocular cameras record rich appearance without direct scale, LiDAR directly recovers metric 3D geometry largely independent of ambient lighting. Maximum range and measurement noise still depend on the unit, target reflectivity, incidence angle, atmospheric scatter, sunlight, and return mode—some long-range automotive LiDARs specify detection beyond 100 m under stated reflectivity conditions. Active RGB-D cameras and radar also measure range directly, so LiDAR's distinguishing advantage is the combination of fine angular resolution and centimeter-level range accuracy over tens or hundreds of meters.
-
-Hardware architecture is also shifting: solid-state LiDAR is replacing mechanically spinning units in several automotive and robotics applications because removing large rotating assemblies improves durability and manufacturability. At the same time, non-repetitive scan patterns—such as Livox's prism-based rosette trajectory—break the regular ring structure assumed by classic spinning-LiDAR algorithms, requiring point-cloud pipelines to adapt.
+A 3D LiDAR outputs a point cloud of tens of thousands to millions of laser returns every second. Maximum range and measurement noise are not fixed constants: they depend on the sensor model, surface reflectivity, beam incidence angle, atmospheric conditions, strong sunlight, and return mode. Some long-range automotive LiDARs reliably measure beyond 100 m under specified reflectivity conditions. Because laser wavelengths are short, LiDAR achieves much finer angular resolution than radio-wave radar and measures accurately over much longer distances than ToF or structured-light RGB-D cameras. That combination of high angular resolution and long range is LiDAR's defining strength.
 
 ### 2.2.1 2D LiDAR vs. 3D LiDAR
 
-Depending on whether the robot operates on a flat indoor floor or in full 3D outdoor environments, teams typically choose between planar 2D scanners and multi-beam 3D units:
+LiDAR sensors are divided into 2D and 3D depending on the dimensionality they scan. The choice depends on whether a robot only needs to avoid obstacles on a flat indoor floor or reconstruct outdoor terrain and buildings in full 3D:
 
 **2D LiDAR**:
-- Sweeps a single horizontal plane
-- Use cases: indoor mobile robot localization, planar mapping, obstacle avoidance
+- Sweeps a single horizontal plane (360° or sector scan)
+- Use cases: indoor mobile robot navigation, 2D occupancy grid mapping, short-range obstacle avoidance
 - Examples: SICK TiM, Hokuyo URG, RPLIDAR
 
 **3D LiDAR**:
-- Captures full 3D point clouds via stacked laser channels or multi-axis scanning
-- Use cases: autonomous driving, outdoor mapping, rough-terrain navigation
+- Stacks multiple vertical laser layers or scans with a dedicated pattern to produce a 3D point cloud
+- Use cases: autonomous driving, large-scale 3D mapping, rough-terrain outdoor navigation
 - Examples: Velodyne VLP-16 / VLP-32C / HDL-64E, Ouster OS1, Hesai
 
+The resources below are good starting points for algorithms and open-source libraries that localize and build maps from LiDAR data.
+
 > **Further reading**
-> - [Cyrill Stachniss — LiDAR-based SLAM](https://www.youtube.com/watch?v=vrdlk2p9AZI) — Lecture explaining scan matching and SLAM using LiDAR range scans.
-> - [PCL (Point Cloud Library) official tutorials](https://pcl.readthedocs.io/projects/tutorials/en/latest/) — Widely used C++ library tutorials for filtering, registration, and segmentation of point clouds.
+> - [Cyrill Stachniss — LiDAR-based SLAM](https://www.youtube.com/watch?v=vrdlk2p9AZI) — ITSC 2020 SLAM Workshop keynote introducing LiDAR-based SLAM that combines geometry and semantic information.
+> - [PCL (Point Cloud Library) official tutorials](https://pcl.readthedocs.io/projects/tutorials/en/latest/) — Widely used open-source library tutorials for point cloud processing.
 
 ### 2.2.2 Spinning vs. Solid-State
 
@@ -214,12 +223,12 @@ Beyond dimensionality, how a LiDAR steers its laser beams shapes both mechanical
 - Examples: Velodyne, Ouster
 
 **Solid-State**:
-- Eliminates large rotating assemblies (flash designs have no moving parts, MEMS designs oscillate only a micro-mirror, and Livox's non-repetitive scan rotates compact internal prisms)
+- Steers beams without rotating the entire sensor assembly: flash designs have no moving parts, MEMS designs oscillate only a micro-mirror, and Livox's non-repetitive scan rotates compact internal prisms
 - Narrower field of view (typically under 120°)
 - Pros: higher durability and stronger path toward low-cost mass production
 - Examples: Livox (non-repetitive scan pattern), Innoviz
 
-That scan-pattern difference directly affects algorithm design. Spinning LiDARs produce uniform 360° concentric scan rings, and classic SLAM methods such as LOAM and LeGO-LOAM rely on that ring structure to extract edge and planar features. Non-repetitive solid-state scans invalidate those assumptions, which helped motivate direct-registration LiDAR-inertial odometry pipelines such as FAST-LIO2.
+That scan-pattern difference directly affects SLAM software choices. Spinning LiDARs produce uniform 360° scan rings at fixed elevation angles, and classic methods such as LOAM and LeGO-LOAM rely on that ring structure to extract edge and planar features. Applying their code directly to a non-repetitive petal-shaped solid-state scan (such as Livox) breaks feature extraction and requires modifying the pipeline from the front end onward. By contrast, FAST-LIO2 skips separate feature extraction and registers raw points directly to the map, handling both spinning and non-repetitive LiDARs without code changes.
 
 ### 2.2.3 Key specifications
 
@@ -228,10 +237,12 @@ When comparing LiDAR datasheets for a robot platform, five parameters determine 
 | Specification | Description |
 | --- | --- |
 | Channels | Number of vertical layers (16, 32, 64, 128) |
-| Range | Maximum measurement distance (50m ~ 300m) |
+| Range | Maximum measurement distance (50–300 m) |
 | Points/sec | Points per second (300K to several million; 128-channel units exceed 2M) |
-| Accuracy | Measurement accuracy (±2cm ~ ±5cm) |
+| Accuracy | Measurement accuracy (±2 cm to ±5 cm) |
 | FoV | Horizontal/vertical field of view |
+
+For instance, more channels give denser vertical resolution so small distant obstacles capture multiple hits, at the cost of higher point-cloud processing compute. The resources below examine the non-repetitive scan patterns and specification trade-offs from §2.2.2–§2.2.3 alongside a LiDAR-inertial odometry pipeline that registers raw points without separate feature extraction.
 
 > **Further reading**
 > - [Livox technical documents](https://www.livoxtech.com/downloads) — Technical notes explaining non-repetitive scanning geometry and point accumulation over time.
@@ -239,17 +250,17 @@ When comparing LiDAR datasheets for a robot platform, five parameters determine 
 
 ## 2.3 IMU (Inertial Measurement Unit)
 
-An **inertial measurement unit (IMU)** measures a robot's linear acceleration and angular velocity directly from internal inertial forces, typically at hundreds to thousands of hertz. Because cameras and LiDARs operate at much lower frame rates (10–60 Hz) and suffer from motion blur or scan distortion during rapid turns, IMUs bridge the gaps between frames in visual-inertial odometry (VIO) and LiDAR-inertial odometry (LIO).
+An **inertial measurement unit (IMU)** measures a robot's linear acceleration and angular velocity from internal inertial forces, typically at hundreds to thousands of hertz. Cameras and LiDARs run far slower (10–60 Hz) and suffer from motion blur or scan distortion during rapid turns. In visual-inertial odometry (VIO) and LiDAR-inertial odometry (LIO), the IMU bridges those gaps between frames.
 
-When a VIO or LIO system drifts badly, diagnosing whether the root cause is an uncalibrated bias or an IMU grade mismatched to the trajectory requires understanding what the sensor actually measures and why integration amplifies small errors.
+Because an IMU senses only internal inertia rather than external landmarks, small errors accumulate as **drift**. When a VIO or LIO trajectory bends or diverges over time, checking whether IMU bias is properly compensated and what performance a given sensor grade can support comes down to its internal components and error characteristics.
 
 ### 2.3.1 Components
 
 A standard 6-axis IMU combines an accelerometer and a gyroscope; 9-axis modules add a magnetometer:
 
 **Accelerometer**:
-- Measures 3-axis specific force (linear acceleration minus gravitational acceleration, in m/s²)
-- Always includes gravity, so a stationary sensor sitting flat on a table reads roughly $9.81\,\text{m/s}^2$ upward rather than zero
+- Measures 3-axis linear acceleration ($\text{m/s}^2$)
+- Gravity is always reflected in the output: an accelerometer measures specific force ($a - g$), meaning linear acceleration minus the downward gravitational vector $g$. A sensor resting flat on a table therefore reads roughly $9.81\,\text{m/s}^2$ upward rather than zero, so recovering true linear motion acceleration requires estimating orientation and compensating for gravity accurately
 
 **Gyroscope**:
 - Measures 3-axis angular velocity (rad/s or deg/s)
@@ -262,48 +273,53 @@ A standard 6-axis IMU combines an accelerometer and a gyroscope; 9-axis modules 
 
 ### 2.3.2 Key error characteristics
 
-If IMU errors are left unmodeled, sensor fusion quickly destabilizes because dead reckoning integrates every small error continuously over time:
+Sensor fusion filters and optimization-based SLAM do not trust raw IMU measurements directly. Instead, they track bias and noise inside the state vector and noise model, compensating for them in real time so integration drift does not grow unchecked:
 
 **Bias**:
-- Nonzero output even when the sensor is completely stationary
-- Drifts slowly over time (bias instability, defined as the floor of the Allan deviation curve; thermal drift from temperature changes is a separate error term)
+- Nonzero offset output even when the sensor is completely stationary
+- Biases also wander slowly over time, a property called **bias instability** and specified by the floor of the Allan deviation curve. Temperature-driven thermal drift is handled separately with a calibration curve
 
 **Noise**:
 - High-frequency random measurement fluctuations
-- Quantified via Allan variance analysis across averaging times
+- Noise density and random walk coefficients are quantified via Allan variance analysis
 
 **Integration drift**:
-- Integrating angular velocity once accumulates orientation error over time
-- Double-integrating linear acceleration (after subtracting gravity using the estimated orientation) accumulates position error even faster
-- Without external observations, both errors grow unboundedly
 
-Double-integrating acceleration compounds white noise, bias, scale-factor errors, and initial tilt errors—even a tiny orientation mistake leaks a fraction of the $9.81\,\text{m/s}^2$ gravity vector into horizontal acceleration. Because growth depends on the specific hardware, motion profile, calibration, temperature, and initialization, no single time constant fits all platforms; unaided position from a low-cost MEMS IMU quickly blows past typical error budgets, which is why practical systems fuse IMU data with external references from cameras, LiDAR, or GNSS.
+Integrating angular velocity once to obtain orientation change accumulates gyroscope noise and bias directly as orientation drift. Double-integrating acceleration to obtain position compounds errors much faster: accelerometer noise, bias, and scale-factor errors accumulate alongside residual gravity errors left by imperfect orientation estimates, causing position error to grow rapidly over time. How fast errors grow depends on sensor grade, motion profile, temperature shifts, and initial alignment accuracy, yet integrating a low-cost MEMS IMU alone still diverges within seconds to tens of seconds. Long-duration localization therefore requires fusing the IMU with external observations such as cameras, LiDAR, or GNSS to bound drift periodically.
 
-**IMU grades** do not follow a single standardized price ladder. Rather than relying on marketing labels, evaluate bias stability, noise density, scale-factor error, thermal calibration, vibration tolerance, and certification requirements. Consumer MEMS chips optimize for tiny size and low power, whereas industrial, tactical, and navigation-grade units invest heavily in long-term bias stability and factory calibration. When comparing devices such as the `VN-100`, `MTi`, `KVH 1750`, and `HG1700`, convert current datasheet specifications into common units and verify them experimentally with Allan variance tests.
+IMU grades do not follow a single standardized price ladder. Instead, they are grouped by bias stability, noise density, scale-factor error, thermal calibration, vibration tolerance, and aerospace or defense certification requirements. Consumer MEMS chips in smartphones and drones prioritize small footprint and low power. Moving up to industrial, tactical, and navigation-grade units preserves bias stability over far longer intervals and maintains calibration across wider temperature ranges. When comparing specific models such as the `VN-100`, `MTi`, `KVH 1750`, and `HG1700`, look past marketing labels: convert current datasheet specifications into identical units and weigh them alongside empirical Allan variance measurements.
+
+The resources below provide systematic coverage of IMU physics, error modeling, and attitude-estimation filter implementations.
 
 > **Further reading**
-> - [Probabilistic Robotics, Ch.5–6 — Robot Motion / Robot Perception (Thrun, Burgard, Fox)](http://probabilistic-robotics.org/) — Classic reference on probabilistic motion models (Ch.5) and sensor measurement models (Ch.6); note that it does not cover IMU error models (bias, random walk, Allan variance), for which Titterton & Weston is the standard reference.
+> - [Probabilistic Robotics, Ch.5–6 — Robot Motion / Robot Perception (Thrun, Burgard, Fox)](http://probabilistic-robotics.org/) — Classic reference on probabilistic motion models (Ch.5) and sensor measurement models (Ch.6). It omits IMU error models (bias, random walk, Allan variance), which are covered in Titterton & Weston.
 > - [Titterton & Weston — Strapdown Inertial Navigation Technology](https://doi.org/10.1049/PBRA017E) — Authoritative textbook on inertial sensor physics, error equations, and strapdown navigation.
 > - [Allan Variance — IMU noise analysis guide (Vectornav)](https://www.vectornav.com/resources/inertial-navigation-primer/specifications--and--error-budgets/specs-imucal) — Practical guide to extracting IMU noise and bias-instability parameters via Allan variance.
 > - [Jinyong Jeong's blog — IMU Filter (AHRS)](https://jinyongjeong.github.io/2020/01/10/IMU_filter/) — Overview of Attitude and Heading Reference System (AHRS) filters such as Madgwick and their ROS packages.
 
-## 2.4 GPS/GNSS
+---
+
+## 2.4 GNSS / GPS
 
 **GNSS (Global Navigation Satellite System)** determines global position by timing radio signals broadcast from satellites. GPS is the U.S. constellation, while GNSS serves as the umbrella term encompassing GPS, GLONASS (Russia), Galileo (Europe), BeiDou (China), and regional constellations.
 
-Whereas SLAM estimates a robot's pose relative to its starting frame—accumulating drift over long distances—GNSS anchors outdoor autonomous vehicles and drones in an Earth-fixed coordinate frame (latitude, longitude, and altitude). Outdoor robots routinely fuse GNSS with local odometry to bound global drift, and RTK-GPS trajectories also serve as ground truth when evaluating SLAM accuracy.
+VIO and LIO estimate a robot's pose relative to its starting frame, so global drift accumulates over kilometers. GNSS anchors outdoor vehicles and drones in an Earth-fixed coordinate frame (latitude, longitude, and altitude) to bound long-term drift. High-precision **RTK-GPS** measurements also serve widely as trajectory ground truth when building academic datasets.
 
-**Interpreting accuracy**: under open sky, a standalone code-based GNSS receiver typically yields meter-class accuracy, while differential corrections tighten that error to sub-meter or centimeter levels depending on atmospheric and link conditions. Real-Time Kinematic (RTK) positioning achieves horizontal centimeter-class accuracy when a short baseline, favorable satellite geometry, low multipath, and fixed carrier-phase ambiguities hold. In urban canyons with heavy signal reflections off glass and concrete, however, even RTK can lose ambiguity fix and jump by several meters—which is why urban autonomous vehicles pair GNSS with LiDAR and camera SLAM rather than trusting satellite fixes blindly. Always read quoted GNSS specs together with the error metric (CEP, RMS, or 95%), horizontal versus vertical component, baseline length, correction link, and fix state.
+Under open sky, a standalone receiver without correction typically yields meter-class accuracy. Applying differential corrections from a surveyed base station brings error below 1 m or down to centimeter levels, depending on conditions. In dense urban canyons, however, **multipath errors** arise when satellite signals bounce off building facades and arrive late. Under such conditions, even RTK receivers can lose integer carrier-phase ambiguity fix and fall back to multi-meter errors, which is why urban autonomous vehicles pair GNSS with LiDAR and camera SLAM.
+
+When citing GNSS accuracy in papers or reports, a single headline number is rarely comparable on its own. Fair comparison requires reporting the error metric (CEP, RMS, or 95%), horizontal versus vertical component, baseline distance to the base station, correction link, and RTK `fix` state.
 
 **RTK-GPS principle**:
 - A surveyed, stationary base station measures local satellite signal errors and broadcasts correction data
 - The moving rover applies those carrier-phase corrections in real time to eliminate common atmospheric and clock errors
-- Requires a continuous real-time correction link (radio or cellular/NTRIP internet)
+- Requires a continuous real-time correction link via radio modem or internet (such as NTRIP)
 
 **Limitations**:
 - Unavailable indoors and in tunnels; severely degraded in dense urban canyons or under thick tree canopy
-- Vulnerable to multipath errors when signals bounce off nearby buildings
-- Vertical (altitude) accuracy is noticeably worse than horizontal accuracy due to satellite constellation geometry
+- Vulnerable to multipath errors when signals bounce off buildings or the ground
+- Vertical (altitude) accuracy is consistently worse than horizontal (latitude/longitude) accuracy because satellites are visible only in the upper hemisphere above the horizon
+
+The resources below provide deeper coverage of global localization and the distinction between code-based and carrier-phase GNSS.
 
 > **Further reading**
 > - [Cyrill Stachniss — Robot Localization Overview](https://www.youtube.com/watch?v=8VJ-A9OlhAE) — Broad overview of robot localization principles across global and local sensors.
@@ -315,7 +331,9 @@ Beyond cameras, LiDAR, IMUs, and GNSS, several complementary modalities provide 
 
 **Radar**
 
-Autonomous vehicles and field robots frequently pair radar with cameras and LiDAR. Millimeter-wave radio signals penetrate fog, rain, dust, and harsh glare far more reliably than visible light or many LiDAR wavelengths, though radar still contends with heavy rain attenuation, ground clutter, multipath reflections, wet radomes, and coarser angular resolution. Pricing across modern imaging radars also overlaps with LiDAR families depending on antenna array size, bandwidth, and automotive qualification, so system designers compare actual quotes for the target configuration.
+Visible-light cameras and infrared LiDARs lose range rapidly when fog, heavy rain, dust, or snow scatters light. **Radar** uses longer-wavelength millimeter-wave radio signals that penetrate adverse weather and harsh glare far more reliably, making it a dependable backup on autonomous vehicles and field robots.
+
+Still, radar comes with clear trade-offs. Its coarser angular resolution makes fine object shapes harder to distinguish than with LiDAR, and very heavy rain causes signal attenuation. Ground clutter from metal guardrails, multipath reflections, and water pooling on the radome also degrade returns. Hardware pricing varies widely by antenna channel count, bandwidth, imaging capability, and automotive qualification, so system designers compare current quotes for the target configuration.
 
 **FMCW (Frequency Modulated Continuous Wave) Radar**:
 - Sweeps the transmitted frequency continuously over time and measures both the beat frequency and Doppler shift of the echo to recover range and radial velocity simultaneously in a single chirp
@@ -327,7 +345,9 @@ Autonomous vehicles and field robots frequently pair radar with cameras and LiDA
 - Radar odometry: estimating vehicle motion from radar scans alone in smoke, fog, or snow
 - Radar SLAM: building maps and localizing using scanning or imaging radar
 
-To see where radar complements optical sensors, compare the three core perception modalities side by side:
+**Representative products**: Texas Instruments AWR1843, Continental ARS548, Navtech CTS350-X (spinning radar)
+
+Comparing the three core perception modalities side by side clarifies why production autonomous vehicles combine all three rather than relying on a single sensor:
 
 | Characteristic | Camera | LiDAR | Radar |
 |------|--------|-------|-------|
@@ -338,35 +358,33 @@ To see where radar complements optical sensors, compare the three core perceptio
 | Price | Cheap | Expensive | Medium |
 | Nighttime | Weak (needs illumination) | Possible | Possible |
 
-**Representative products**: Texas Instruments AWR1843, Continental ARS548, Navtech CTS350-X (spinning radar)
+**Ultrasonic**:
+
+While optical cameras and LiDAR can miss transparent glass doors or glossy black surfaces, acoustic ultrasonic sensors are largely unaffected by surface material or color.
+- Detects close-range obstacles (roughly 0.2–5 m) via acoustic echo timing
+- Very low cost, allowing dense arrays around a robot's perimeter
+- Widely used for parking assistance and low-speed proximity safety bumpers
+
+**Wheel encoder**:
+
+On wheeled ground robots, motor-shaft wheel encoders are the most fundamental proprioceptive sensor.
+- Counts wheel shaft ticks to measure rotation angle and revolutions
+- Multiplies wheel radius and axle track to accumulate travel distance and heading (dead reckoning)
+- Prone to severe accumulated error whenever wheels slip on wet floors, slopes, or sudden acceleration
+
+The resources below cover probabilistic range sensor modeling, radar odometry, and multimodal datasets.
 
 > **Further reading**
+> - [Probabilistic Robotics, Ch.6 — Robot Perception (Thrun, Burgard, Fox)](http://probabilistic-robotics.org/) — Thorough treatment of probabilistic measurement models across ultrasonic, laser, and feature-based sensors.
 > - [Giseop Kim's blog — ICRA 2021 Radar in Robotics Workshop summary](https://gisbi-kim.github.io/blog/2021/05/31/icra21-radar-ws.html) — Summary of research trends and challenges in robotics radar.
 > - [Giseop Kim's blog — Radar Odometry Results on MulRan dataset](https://gisbi-kim.github.io/blog/2021/05/30/yeti-radar-odom-mulran1.html) — Trajectory evaluation of Yeti radar odometry (Cen2018 and Cen2019 methods) on MulRan urban sequences.
 > - [Kim et al., "MulRan: Multimodal Range Dataset for Urban Place Recognition" (ICRA 2020)](https://sites.google.com/view/mulran-pr/home) — Urban multimodal dataset combining LiDAR, spinning radar, and GPS.
 
-**Ultrasonic**:
-- Detects close-range obstacles (roughly 0.2–5 m) via acoustic echo timing
-- Very low cost and unaffected by optical transparency such as clear glass
-- Widely used for parking assistance and low-speed proximity safety bumpers
-
-**Wheel encoder**:
-- Counts wheel shaft ticks to measure rotation
-- Provides high-rate planar dead reckoning on wheeled platforms
-- Prone to unbounded drift whenever wheels slip on wet, loose, or uneven terrain
-
-Grouping radar, sonar, and wheel encoders under "other" does not make them secondary. Radar often acts as the weatherproof safety net when rain or dust blinds LiDAR, and wheel encoders remain the bedrock odometry source for indoor mobile bases—in a fused pipeline, these auxiliary sensors often determine overall system robustness.
-
-> **Further reading**
-> - [Probabilistic Robotics, Ch.6 — Robot Perception (Thrun, Burgard, Fox)](http://probabilistic-robotics.org/) — Thorough treatment of probabilistic measurement models across ultrasonic, laser, and feature-based sensors.
-
 ## 2.6 Sensor Fusion
 
-Every sensor modality we have examined has blind spots: no single device handles every combination of lighting, range, weather, occlusion, and drift. Depending on payload, cost, and operating environment, robotic platforms combine subsets of cameras, LiDAR, radar, IMUs, and GNSS—and *when*, *where*, and *how* those streams are combined shapes system accuracy and resilience.
+No single sensor handles every environmental condition. Cameras struggle in darkness or on blank walls, LiDAR degrades in heavy rain or fog, IMUs accumulate integration drift within seconds, and GNSS loses signal in urban canyons or tunnels. **Sensor fusion** combines sensors with complementary weaknesses so that when one modality fails, others fill the gap. Actual autonomous vehicles therefore mount multiple sensors from cameras, LiDAR, radar, IMUs, and GNSS tailored to their operating environment.
 
-**Why is it needed?**
-
-Each sensor fills in where another fails, as the trade-off matrix below illustrates:
+The table below compares the strengths and weaknesses of the primary modalities side by side:
 
 | Sensor | Pros | Cons |
 | --- | --- | --- |
@@ -375,44 +393,38 @@ Each sensor fills in where another fails, as the trade-off matrix below illustra
 | IMU | High frequency, lighting-independent | Drift |
 | GPS | Global position | Outdoor only, low frequency |
 
-Architectures generally combine sensor streams at one of three stages:
+Depending on which stage of the pipeline combines the streams, fusion architectures fall into three tiers:
+- **Early Fusion**: combines raw sensor data directly at the input stage, preserving fine cross-modal correlations at the cost of tight spatiotemporal synchronization and higher compute.
+- **Mid-Level Fusion**: extracts meaningful features from each sensor first and merges intermediate representations; widely used in deep multimodal perception models.
+- **Late Fusion**: runs independent perception or estimation pipelines per sensor and combines their outputs at the final decision stage, keeping modules decoupled and easy to debug while discarding raw cross-sensor cues.
 
-**Fusion approaches**:
-1. **Early Fusion**: combines raw or lightly preprocessed sensor measurements (for example, projecting LiDAR points onto image pixels)
-2. **Late Fusion**: runs perception or estimation independently per sensor and merges their output poses, tracks, or detections
-3. **Mid-Level Fusion**: merges intermediate feature representations extracted from each modality
+Three sensor pairings see widespread use in robotics:
+- Camera + IMU → **VIO**: pairs the camera's accurate viewpoint estimation with the IMU's high-rate rotation and scale cues
+- LiDAR + IMU → **LIO**: uses the IMU to deskew LiDAR motion distortion during rapid maneuvers and initialize scan registration
+- Camera + LiDAR + IMU → **Multimodal SLAM**: maintains stability in extreme conditions such as textureless tunnels or strong outdoor glare where any single modality struggles
 
-Each stage balances fidelity against modularity. Early fusion preserves fine cross-modal correlations at the cost of tight calibration coupling and heavy compute, whereas late fusion keeps modules decoupled and easy to swap—at the expense of discarding cross-sensor cues before integration. Mid-level fusion sits between the two and has become standard in deep multimodal perception.
-
-In state estimation and SLAM, three canonical sensor pairings dominate:
-
-**Representative combinations**:
-- Camera + IMU → VIO (visual-inertial odometry)
-- LiDAR + IMU → LIO (LiDAR-inertial odometry)
-- Camera + LiDAR + IMU → multimodal SLAM
-
-To fuse noisy measurements mathematically—weighting a high-rate IMU against a sparse LiDAR scan or an intermittent GNSS fix—an estimator needs a formal rule stating how likely any sensor reading is given a candidate pose and map. That is the role of probabilistic measurement models, covered next in §2.7.
+Mathematically combining sensors that differ in physics, units, and update rate requires expressing how trustworthy each measurement is in a unified probabilistic language (see §2.7).
 
 > **Further reading**
-> - [State Estimation for Robotics (Tim Barfoot) — free PDF](http://asrl.utias.utoronto.ca/~tdb/bib/barfoot_ser17.pdf) — Leading graduate textbook on sensor fusion, covering Kalman filters, nonlinear batch estimation, and Lie-group formulations.
-> - [Cyrill Stachniss — Kalman Filter & EKF](https://www.youtube.com/watch?v=E-6paM_Iwfc) — Clear explanation of the Kalman filter and extended Kalman filter (EKF) at the heart of classical sensor fusion.
-> - [Qin et al. — VINS-Mono (TRO 2018)](https://arxiv.org/abs/1708.03852) — Landmark paper on monocular visual-inertial odometry showing how tight optimization fuses camera and IMU streams in practice.
+> - [State Estimation for Robotics (Tim Barfoot) — free PDF](https://asrl.utias.utoronto.ca/~tdb/bib/barfoot_ser17.pdf) — Textbook on robot state estimation covering Kalman filters, batch optimization, and 3D rotation/pose representations; freely released by the author.
+> - [Cyrill Stachniss — Kalman Filter & EKF](https://www.youtube.com/watch?v=E-6paM_Iwfc) — Lecture explaining the Kalman filter and extended Kalman filter (EKF).
+> - [Qin et al. — VINS-Mono (TRO 2018)](https://arxiv.org/abs/1708.03852) — Monocular visual-inertial odometry system combining camera and IMU streams, covering initialization, optimization-based estimation, and loop closure.
 
 ---
 
-## 2.7 Deep Dive: Measurement Models — Probabilistic Formulation
+## 2.7 Advanced: Probabilistic Measurement Models
 
-Whenever a new scan or image arrives, Bayes filters, Monte Carlo Localization (MCL), and SLAM need a principled way to answer: "How consistent is this sensor reading with the robot being at pose $x_t$ in map $m$?" Formally, that question is expressed as the conditional probability density $p(z_t \mid x_t, m)$, known as the **measurement model**.
+On a real robot, taking sensor readings at face value as ground truth quickly breaks a filter. A laser beam can hit a passing pedestrian's leg and return a shorter range than expected, or be absorbed by a dark glass window and return no reading at all. Bayes filters, SLAM, and particle-filter localization methods such as Monte Carlo Localization (MCL) therefore avoid treating sensor readings as absolute facts. Instead, they use a **measurement model** $p(z_t \mid x_t, m)$ to ask: "If the robot really stood at pose $x_t$ in map $m$, how likely is it that the incoming measurement $z_t$ would be observed?"
 
 ### 2.7.1 The Distribution a Sensor Produces
 
 Aim a laser rangefinder at the exact same wall from the exact same pose a hundred times, and you will get a distribution of slightly different readings rather than one fixed number. Incidence angle, surface reflectance, a pedestrian briefly crossing the beam, and multipath bounces each leave a distinct statistical footprint. The per-beam likelihood $p(z_t^k \mid x_t, m)$ captures that spread, where $z_t^k$ is the $k$-th beam's range reading at time $t$, $x_t$ is the robot's pose, and $m$ is the map.
 
-A single LiDAR or sonar scan contains tens to hundreds of beams. Computing the full joint distribution over all beams simultaneously is intractable, so *Probabilistic Robotics* (PR §6.1, Eq. 6.2) introduces the **conditional independence assumption**: given the true pose and map, noise on individual beams is treated as independent, reducing the full-scan likelihood to a product over beams:
+A single LiDAR or sonar scan contains tens to hundreds of beams. Computing the full joint distribution over all beams simultaneously is intractable, so *Probabilistic Robotics* (PR §6.1, Eq. 6.2) introduces a **conditional independence assumption**. Given the robot pose $x_t$ and map $m$, noise on individual beams is treated as independent, reducing the full-scan likelihood to a product over beams:
 
 $$p(z_t \mid x_t, m) = \prod_{k=1}^{K} p(z_t^k \mid x_t, m)$$
 
-In practice, conditional independence is only an approximation. Neighboring beams hitting the same flat wall share systematic errors—ignoring that correlation causes the product to double-count evidence and peak too sharply around a single pose, a pitfall revisited in §2.7.8.
+In practice, conditional independence is only an approximation. Neighboring beams hitting the same flat wall share systematic errors; ignoring that correlation causes the product to double-count evidence and peak too sharply around a single pose, a pitfall revisited in §2.7.4 and §2.7.8.
 
 The structure of the map $m$ also dictates how measurements are evaluated. Maps generally take one of two forms: a **feature-based map** stores a list of discrete landmarks indexed by ID, whereas a **location-based map** stores occupancy probabilities over grid cells indexed by spatial coordinate.
 
@@ -424,7 +436,7 @@ Four major families of measurement models build on those two map representations
 
 ### 2.7.2 Beam Model — Four-Component Mixture
 
-A single Gaussian centered on the true distance cannot explain real rangefinder data: in addition to small measurement jitter around the target wall, beams occasionally bounce off unmapped pedestrians, fail to return a reflection at all, or produce erratic spikes. To capture all four behaviors cleanly, [Thrun et al. 2005](http://probabilistic-robotics.org/) (PR §6.3.1) models each beam reading as a weighted mixture of four distinct distributions. Importantly, these four components are statistical terms in an observation model, not separate physical hardware channels inside the sensor.
+A single Gaussian centered on the true distance cannot explain real rangefinder data. Beyond small jitter around a mapped wall, beams occasionally bounce off unmapped pedestrians, fail to return a reflection at all, or produce erratic spikes. To capture all four behaviors cleanly, [Thrun et al. 2005](http://probabilistic-robotics.org/) (PR §6.3.1) models each beam reading as a weighted mixture of four distinct distributions.
 
 The dominant component is **hit**, representing a genuine return from the mapped obstacle at predicted range $z_t^{k*}$. Small range jitter is modeled by a Gaussian with variance $\sigma_{\text{hit}}^2$, truncated to the sensor's valid interval $[0, z_{\max}]$ and renormalized by $\eta$ so the density integrates to one:
 
@@ -448,7 +460,7 @@ $$p(z_t^k \mid x_t, m) = \begin{pmatrix} z_{\text{hit}} \\ z_{\text{short}} \\ z
 
 Here the mixture weights must sum to one: $z_{\text{hit}} + z_{\text{short}} + z_{\text{max}} + z_{\text{rand}} = 1$.
 
-To evaluate $p_{\text{hit}}$ and $p_{\text{short}}$, we first need the expected noiseless range $z_t^{k*}$ given pose $x_t$ and map $m$. That value is computed via **ray casting**: stepping outward along the $k$-th beam's ray until it intersects the first occupied cell in the map; that distance is $z_t^{k*}$. (Ray casting applies the same geometric projection logic introduced in §2.1 for camera rays and §2.2 for LiDAR beams, now evaluated against an occupancy grid.)
+To evaluate $p_{\text{hit}}$ and $p_{\text{short}}$, we first need the expected noiseless range $z_t^{k*}$ given pose $x_t$ and map $m$. That value is computed via **ray casting**: stepping outward along the $k$-th beam's ray from pose $x_t$ until it intersects the first occupied cell in the map; that distance is $z_t^{k*}$.
 
 Putting ray casting and the four-component mixture together yields the classic full-scan likelihood algorithm:
 
@@ -469,19 +481,19 @@ Output: p(z_t | x_t, m)
 6. return q
 ```
 
-While conceptually faithful to sensor physics, this model has six intrinsic parameters that depend heavily on the specific hardware and environment—raising the question of how to estimate them from data rather than guessing by hand.
+While conceptually faithful to sensor physics, this model has to run `ray_cast` for every beam and leaves six intrinsic parameters that depend on the hardware and environment.
 
 ### 2.7.3 Beam Model — EM Parameter Learning
 
-Whenever you change the sensor model, swap from an empty warehouse to a crowded hallway, or remount the scanner, the balance of `hit`, `short`, `max`, and `rand` events—as well as $\sigma_{\text{hit}}$ and $\lambda_{\text{short}}$—shifts. Hand-tuned parameters tailored to one room tend to misfire somewhere else.
+Whenever you change the sensor model, swap from an empty warehouse to a crowded hallway, or remount the scanner, the balance of `hit`, `short`, `max`, and `rand` events, as well as $\sigma_{\text{hit}}$ and $\lambda_{\text{short}}$, shifts. Hand-tuned parameters tailored to one room tend to misfire somewhere else.
 
-Rather than tuning the six intrinsic parameters ($z_{\text{hit}}, z_{\text{short}}, z_{\text{max}}, z_{\text{rand}}, \sigma_{\text{hit}}, \lambda_{\text{short}}$) manually, PR §6.3.2 learns them via maximum likelihood using the **Expectation-Maximization (EM)** algorithm on paired measurements $\{(z_t^k, z_t^{k*})\}$ recorded while driving through a known map. EM is needed because the logged data records only the measured range $z^i$, not *which* of the four physical causes generated it; introducing a latent correspondence variable $c_i \in \{\text{hit, short, max, rand}\}$ lets the algorithm alternate between inferring component responsibilities and updating parameters.
+PR §6.3.2 learns the six intrinsic parameters ($z_{\text{hit}}, z_{\text{short}}, z_{\text{max}}, z_{\text{rand}}, \sigma_{\text{hit}}, \lambda_{\text{short}}$) from data via maximum likelihood using the **Expectation-Maximization (EM)** algorithm. The training set consists of paired measurements $\{(z_t^k, z_t^{k*})\}$ recorded while driving through a known map. EM is needed because the logged data records only the measured range $z^i$, not *which* of the four physical causes generated it. Introducing a latent correspondence variable $c_i \in \{\text{hit, short, max, rand}\}$ lets the algorithm alternate between inferring component responsibilities and updating parameters.
 
-**E-step**: Holding the current parameters fixed, compute each measurement's posterior responsibility—the probability that component $c_i$ generated $z^i$ (PR Eq. 6.15–6.32):
+**E-step**: Holding the current parameters fixed, compute each measurement's posterior responsibility, the probability that component $c_i$ generated $z^i$ (PR Eq. 6.28–6.29):
 
 $$e_{\text{hit}}^i = \frac{z_{\text{hit}} \cdot p_{\text{hit}}(z^i \mid z^{i*})}{p(z^i \mid z^{i*})}, \quad e_{\text{short}}^i = \frac{z_{\text{short}} \cdot p_{\text{short}}(z^i \mid z^{i*})}{p(z^i \mid z^{i*})}, \quad \dots$$
 
-**M-step**: Using those soft assignments as weights, re-estimate the parameters to maximize expected log-likelihood. Both $\sigma_{\text{hit}}^2$ and $\lambda_{\text{short}}$ admit clean closed-form updates:
+**M-step**: Using those soft assignments as weights, re-estimate the parameters to maximize expected log-likelihood (PR Eq. 6.30–6.32). Both $\sigma_{\text{hit}}^2$ and $\lambda_{\text{short}}$ admit clean closed-form updates:
 
 $$\sigma_{\text{hit}}^2 = \frac{\sum_i e_{\text{hit}}^i (z^i - z^{i*})^2}{\sum_i e_{\text{hit}}^i}, \qquad \lambda_{\text{short}} = \frac{\sum_i e_{\text{short}}^i}{\sum_i e_{\text{short}}^i \cdot z^i}$$
 
@@ -495,7 +507,8 @@ Iterating these two steps until convergence gives the parameter-learning procedu
 Input:  {(z^i, z^{i*})} — (measured, predicted) pairs
 Output: z_hit, z_short, z_max, z_rand, σ_hit, λ_short
 
-Initialize: set parameters to uniform or arbitrary values
+Initialize: set σ_hit and λ_short to sensible initial values and mixture weights uniformly
+            (PR notes that σ_hit and λ_short require good initialization)
 repeat until convergence:
     // E-step
     for each i:
@@ -508,31 +521,29 @@ repeat until convergence:
 return params
 ```
 
-Keep in mind that EM fits the specific sensor, map, and crowd conditions present in the training log. Although packages such as AMCL expose `sigma_hit`, `lambda_short`, and the mixture weights as parameters, their default settings are convenient starting points rather than universal constants learned across all environments.
-
-Even with well-calibrated parameters, running the beam model inside a real-time localization loop introduces computational bottlenecks that require a few practical workarounds.
+Keep in mind that EM fits the specific sensor, map, and crowd conditions present in the training log. Although AMCL, the standard 2D localization package in the ROS ecosystem, exposes `sigma_hit`, `lambda_short`, and the mixture weights as configurable parameters, its defaults are practical starting points rather than universal constants. Deploying in a different environment requires re-estimating or tuning them on collected data.
 
 ### 2.7.4 Beam Model — Practical Considerations
 
-Evaluating the beam model in Monte Carlo Localization (MCL) requires ray casting every beam from every particle's pose—a cost that scales as (number of particles) × (number of beams) on every scan update. Three adjustments help keep runtime tractable and prevent statistical overconfidence:
+Evaluating the beam model in MCL requires ray casting every beam from every particle's pose, a cost that scales as (number of particles) × (number of beams) on every scan update. Three adjustments help keep runtime tractable and prevent statistical overconfidence:
 
 - **Beam subsampling**: Evaluating a uniformly spaced subset of beams cuts runtime proportionally while reducing redundant correlation between adjacent rays, though the chosen stride should be validated against scan density, corridor geometry, and particle count.
 - **Exponentiation correction ($p^{\alpha}$)**: Because neighboring beams are not truly independent, multiplying hundreds of per-beam likelihoods can concentrate probability mass too aggressively around one pose. Tempering the scan likelihood as $p(z_t \mid x_t, m)^{\alpha}$ with $0 < \alpha < 1$ dampens each beam's vote and prevents particle collapse; $\alpha$ is tuned empirically or via cross-validation.
-- **Precomputed range table**: For static maps, ray-cast distances can be precomputed across discretized $(x, y, \theta)$ cells and stored in a lookup table, turning runtime ray casting into an $O(1)$ memory fetch. Although memory consumption grows rapidly for large maps, this caching trick makes beam-model MCL fast enough for real-time operation (see Ch.3 §3.11 for particle filters).
+- **Precomputed range table**: For static maps, ray-cast distances can be precomputed across discretized `(cell, angle)` combinations and stored in a lookup table, turning runtime ray casting into an $O(1)$ memory fetch. Although memory consumption grows rapidly for large, high-resolution maps, this caching trick makes beam-model MCL fast enough for real-time operation; see Ch.3 §3.11.3 for particle-filter implementation details.
 
 ### 2.7.5 Likelihood Field
 
-Even with subsampling or lookup tables, the beam model suffers from two deeper structural drawbacks. First, ray casting is expensive to compute on the fly. Second, shifting the robot pose $x_t$ by a tiny amount can cause a ray to graze past a doorway corner and suddenly hit a wall ten meters farther back—creating sharp discontinuities in $z_t^{k*}$ and therefore in $p(z_t \mid x_t, m)$. Non-smooth likelihood surfaces stall gradient-based scan matchers and hill-climbing optimizers.
+Even with subsampling or lookup tables, the beam model suffers from two deeper structural drawbacks. First, ray casting is expensive to compute on the fly. Second, shifting the robot pose $x_t$ by a tiny amount can cause a ray to graze past a doorway corner and suddenly hit a wall ten meters farther back. That jump creates sharp discontinuities in $z_t^{k*}$ and therefore in $p(z_t \mid x_t, m)$, stalling gradient-based scan matchers and hill-climbing optimizers.
 
-The **likelihood field** avoids both issues by abandoning ray casting altogether. Instead of tracing a ray through the map, it takes each measured range $z_t^k$, projects its endpoint directly into global map coordinates, and scores the Euclidean distance $\text{dist}$ from that endpoint to the nearest occupied cell in $m$. Because distance to the nearest obstacle varies smoothly across space, the resulting likelihood surface becomes smooth and differentiable almost everywhere.
+The **likelihood field** avoids both issues by abandoning ray casting altogether. Instead of tracing a ray through the map, it takes each measured range $z_t^k$ and projects its endpoint directly into global map coordinates. It then scores the Euclidean distance $\text{dist}$ from that endpoint to the nearest occupied cell in $m$. Because distance to the nearest obstacle varies smoothly across space, the resulting likelihood surface becomes smooth and differentiable almost everywhere.
 
 Given robot pose $(x, y, \theta)^T$, the global coordinates of the $k$-th beam's endpoint are computed by rigid-body transformation (PR Eq. 6.33):
 
 $$\begin{pmatrix} x_{z_t^k} \\ y_{z_t^k} \end{pmatrix} = \begin{pmatrix} x \\ y \end{pmatrix} + \begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix} \begin{pmatrix} x_{k,\text{sens}} \\ y_{k,\text{sens}} \end{pmatrix} + z_t^k \begin{pmatrix} \cos(\theta + \theta_{k,\text{sens}}) \\ \sin(\theta + \theta_{k,\text{sens}}) \end{pmatrix}$$
 
-Here $(x_{k,\text{sens}}, y_{k,\text{sens}})$ denotes the sensor's mounting offset in the robot body frame, and $\theta_{k,\text{sens}}$ is the $k$-th beam's firing angle relative to the sensor.
+Here $(x_{k,\text{sens}}, y_{k,\text{sens}})$ denotes the sensor's mounting offset in the robot body frame, and $\theta_{k,\text{sens}}$ is the $k$-th beam's angle relative to the robot's heading direction.
 
-Once the endpoint is in map coordinates, the likelihood field drops the `short` and `max` components and evaluates a simple mixture of a zero-mean Gaussian over $\text{dist}$ (the Euclidean distance from the beam endpoint to the nearest occupied cell) plus a uniform background term (PR Eq. 6.34–6.35):
+Once the endpoint is in map coordinates, the likelihood field drops the `short` and `max` components. Here $\text{dist}$ is the Euclidean distance from the beam endpoint to the nearest occupied cell, and each beam's likelihood simplifies to a zero-mean Gaussian over $\text{dist}$ plus a uniform background term (PR Eq. 6.34–6.35):
 
 $$p(z_t^k \mid x_t, m) = z_{\text{hit}} \cdot \mathcal{N}(\text{dist};\, 0,\, \sigma_{\text{hit}}^2) + z_{\text{rand}} \cdot \frac{1}{z_{\max}}$$
 
@@ -558,13 +569,11 @@ Output: p(z_t | x_t, m)
 10. return q
 ```
 
-For any static map, the distance transform table can be precomputed once—matching the positive half of a Signed Distance Field (SDF)—so every $\text{dist}$ query runs in $O(1)$ time. Combined with spatial smoothness, that speed makes the likelihood field ideal for gradient-based scan matching.
+For any static map, the distance transform table can be precomputed once (matching the positive half of a Signed Distance Field, SDF) so every $\text{dist}$ query runs in $O(1)$ time. Combined with spatial smoothness, that speed makes the likelihood field ideal for gradient-based scan matching.
 
-That simplicity comes with clear trade-offs. Because the likelihood field has no `short` component, it does not explicitly explain dynamic obstacles, and because it checks only the endpoint rather than the ray path leading to it, a beam passing straight through an occupied wall incurs zero penalty—allowing the model to effectively "see through walls" while also ignoring map uncertainty.
+That simplicity comes with clear trade-offs. Because the likelihood field has no `short` component, it does not explicitly explain dynamic obstacles. Moreover, because it checks only the endpoint rather than the ray path leading to it, a beam passing straight through an occupied wall incurs zero penalty, letting the model effectively "see through walls" while also ignoring map uncertainty.
 
-Even so, speed and pose continuity make the likelihood field the default choice in 2D LiDAR indoor navigation packages like AMCL. In 3D LiDAR and RGB-D pipelines, iterative point-cloud registration methods such as ICP and NDT have largely taken over that scan-matching role (Ch.3 §3.10; see Ch.14 §14.7 for Kalman-filter integration).
-
-When the task shifts from fine pose tracking to loop closure—rapidly checking whether a current submap matches a previously visited corridor—teams often prioritize raw matching speed even further, trading away probabilistic rigor altogether.
+Even so, speed and pose continuity make the likelihood field the default choice in 2D LiDAR indoor navigation packages like AMCL. In 3D LiDAR and RGB-D pipelines, iterative point-cloud registration methods such as ICP and NDT have largely taken over that scan-matching role; see Ch.13 §13.2.3 for registration algorithms and Ch.14 §14.7 for localization filters.
 
 ### 2.7.6 Correlation-Based Model (Map Matching)
 
@@ -572,21 +581,19 @@ The correlation-based model is the most heuristic of the four families. Rather t
 
 $$p(m_{\text{local}} \mid x_t, m) = \max\{\rho(m_{\text{local}}, m \mid x_t),\ 0\}$$
 
-Computing $\rho$ across overlapping grid cells is fast and easy to implement, which suits coarse loop-closure search. Its limitation is purely theoretical: $\rho$ is simply normalized and clipped below zero, so it does not produce a valid probability density grounded in sensor physics and is best treated as a fast similarity score rather than a calibrated Bayesian likelihood.
-
-All three models above operate directly on dense range scans or grid cells. The final family takes a different route: compressing raw sensor streams into compact geometric or visual landmarks first.
+Computing $\rho$ across overlapping grid cells is fast and easy to implement, which suits coarse loop-closure search. Its limitation is purely theoretical: $\rho$ is simply normalized and clipped below zero rather than derived from sensor physics. It therefore does not produce a valid probability density and is best treated as a fast similarity score rather than a calibrated Bayesian likelihood.
 
 ### 2.7.7 Feature-Based Measurement — Landmark Model
 
-Instead of processing hundreds of raw laser returns or millions of pixels, the **landmark model** extracts compact features $f(z_t)$—such as corners, line intersections, or visual keypoints—and matches them against a feature-based map. Inference over a handful of landmarks is far cheaper computationally and avoids dense grid storage.
+Instead of processing hundreds of raw laser returns or millions of pixels, the **landmark model** extracts compact features $f(z_t)$ such as corners, line intersections, or visual keypoints and matches them against a feature-based map. Inference over a handful of landmarks is far cheaper computationally and avoids dense grid storage.
 
-Feature extraction depends on the sensor modality: range scans yield line segments, corners, or local distance minima, whereas cameras yield edges, corners, or SIFT/ORB descriptors (connecting back to §2.1.1 on visual texture and §2.6 on VIO/Visual SLAM). Each detected landmark observation is represented as a triple $(r, \phi, s)$: range $r$, bearing $\phi$, and an optional signature $s$ (such as an ID, color, or descriptor).
+Feature extraction depends on the sensor modality, connecting back to §2.1.1 on visual texture and §2.6 on VIO and visual SLAM. Range scans yield line segments, corners, or local distance minima, whereas cameras yield edges, corners, or SIFT and ORB descriptors. Each detected landmark observation is represented as a triple $(r, \phi, s)$: range $r$, bearing $\phi$, and an optional signature $s$ (such as an ID, color, or descriptor).
 
-Suppose the $j$-th landmark in the map sits at $(m_{j,x}, m_{j,y})$ with signature $s_j$. When the robot stands at pose $x_t = (x, y, \theta)^T$, geometry dictates the predicted range and bearing, and PR Eq. 6.40 models the noisy measurement as that prediction corrupted by independent zero-mean Gaussian noise $\varepsilon_{\sigma^2}$ with variance $\sigma^2$ on each channel:
+Suppose the $j$-th landmark in the map sits at $(m_{j,x}, m_{j,y})$ with signature $s_j$. When the robot stands at pose $x_t = (x, y, \theta)^T$, geometry dictates the predicted range and bearing, and PR Eq. 6.41 models the noisy measurement as that prediction corrupted by independent zero-mean Gaussian noise $\varepsilon_{\sigma^2}$ with variance $\sigma^2$ on each channel:
 
 $$\begin{pmatrix} r_t^i \\ \phi_t^i \\ s_t^i \end{pmatrix} = \begin{pmatrix} \sqrt{(m_{j,x} - x)^2 + (m_{j,y} - y)^2} \\ \operatorname{atan2}(m_{j,y} - y,\, m_{j,x} - x) - \theta \\ s_j \end{pmatrix} + \begin{pmatrix} \varepsilon_{\sigma_r^2} \\ \varepsilon_{\sigma_\phi^2} \\ \varepsilon_{\sigma_s^2} \end{pmatrix}$$
 
-Notice that adding Gaussian noise directly to the bearing $\varepsilon_{\sigma_\phi^2}$ can wrap awkwardly near $\pm\pi$; practical implementations normalize angular residuals into $[-\pi, \pi]$ or use circular distributions such as the von Mises distribution.
+Adding Gaussian noise $\varepsilon_{\sigma_\phi^2}$ directly to the bearing can wrap awkwardly near $\pm\pi$; practical implementations normalize angular residuals into $[-\pi, \pi]$ or use circular distributions such as the von Mises distribution.
 
 When the correspondence $c_t^i = j$ (indicating that the $i$-th feature corresponds to the $j$-th landmark) is known, the observation likelihood simplifies to the product of three one-dimensional Gaussians:
 
@@ -607,17 +614,19 @@ Output: p(f_t^i | c_t^i = j, x_t, m)
    // prob(a, σ²) = N(a; 0, σ²) — zero-mean Gaussian density
 ```
 
-Under conditional independence across detected features, the full-scan likelihood is again the product $\prod_i$ over all matched landmarks.
+Under conditional independence across detected features (PR Eq. 6.40), the full-scan likelihood is again the product $\prod_i$ over all matched landmarks.
 
-**Reverse direction — pose sampling** (condensed from PR Table 6.5): the same geometric relation can also run backward to sample candidate robot poses from a single landmark observation. Because one $(r, \phi)$ pair supplies only two scalar constraints in a 3-DoF planar pose space $(x, y, \theta)$, the compatible poses form a circle around the landmark in 2D (or a helix in 3D), parameterized by a free angle $\hat{\gamma} \sim U(0, 2\pi)$. Under range and bearing noise, that circle smears into an annular "donut" of plausible robot positions—explaining geometrically why observing a single landmark alone cannot uniquely localize a robot without additional landmarks or motion constraints.
+**Reverse direction — pose sampling** (condensed from PR Table 6.5): the same geometric relation can also run backward to sample candidate robot poses from a single landmark observation. Because one $(r, \phi)$ pair supplies only two scalar constraints in a 3-DoF planar pose space $(x, y, \theta)$, one degree of freedom remains free as an angle $\hat{\gamma} \sim U(0, 2\pi)$. Compatible positions form a circle of radius $r$ around the landmark in the 2D $(x, y)$ plane, and as $\theta$ varies with $\hat{\gamma}$ in 3D $(x, y, \theta)$ pose space, those poses unfold into a spiral. Under range and bearing noise, that circle smears into an annular "donut" of plausible robot positions, explaining geometrically why observing a single landmark alone cannot uniquely localize a robot without additional landmarks or motion constraints.
 
 <!-- DEMO: landmark_donut.html -->
 
-Visual SLAM uses the same residual structure when it minimizes pixel reprojection error $\| \pi(K[R|t]\, X_w) - u \|^2_\Sigma$: predict an observation from the current pose and 3D point, then compare it against the measured pixel. That structural parallel does not make pixel reprojection and range-bearing sensing identical models, however—in visual SLAM, ORB or SIFT descriptors typically drive discrete data association rather than entering the likelihood as a continuous Gaussian signature term, and while fiducial tags like AprilTag or ArUco sharply cut correspondence ambiguity, false positives and misread IDs can still occur.
+Visual SLAM uses the same residual structure when it minimizes pixel reprojection error $\| \pi(K[R|t]\, X_w) - u \|^2_\Sigma$: predict an observation from the current pose and 3D point, then compare it against the measured pixel. That structural parallel does not make pixel reprojection and range-bearing sensing identical models, however. In visual SLAM, ORB or SIFT descriptors typically drive discrete data association rather than entering the likelihood as a continuous Gaussian signature term.
+
+Fiducial tags like AprilTag or ArUco sharply cut correspondence ambiguity by encoding explicit marker IDs. Even so, localization pipelines must still guard against missed detections and misread IDs caused by motion blur or poor lighting.
 
 ### 2.7.8 Practical Summary: Choosing a Model
 
-Comparing the four measurement model families side by side highlights the trade-offs between physical fidelity, runtime speed, and smoothness (exact performance always depends on sensor rate, map resolution, and implementation):
+Comparing the four measurement model families side by side highlights the trade-offs between physical fidelity, runtime speed, and smoothness. Exact performance always depends on sensor rate, map resolution, and implementation:
 
 | Model | Accuracy | Speed | Differentiable | Primary use |
 |------|--------|-----------|------------|-----------|
@@ -626,29 +635,31 @@ Comparing the four measurement model families side by side highlights the trade-
 | Correlation-based | Low | Very fast | Low | Loop closure detection |
 | Landmark model | High (feature-dependent) | Fast (low-dimensional) | High | Visual SLAM, fiducial |
 
-Across all dense scan models, overconfidence remains a common failure mode. When conditional independence breaks down across correlated adjacent rays, $p(z_t \mid x_t, m)$ spikes too sharply around a single pose hypothesis. Tempering the likelihood as $p(z_t \mid x_t, m)^{\alpha}$ ($\alpha < 1$), as noted in §2.7.4, softens each scan's weight; subsampling beams, modeling spatial correlation explicitly, or adopting robust loss functions are complementary fixes, and $\alpha$ should always be tuned against validation data rather than treated as a universal constant.
+Across all dense scan models, overconfidence remains a common failure mode. When conditional independence breaks down across correlated adjacent rays, $p(z_t \mid x_t, m)$ spikes too sharply around a single pose hypothesis. Tempering the likelihood as $p(z_t \mid x_t, m)^{\alpha}$ ($\alpha < 1$), as noted in §2.7.4, softens each scan's weight, and beam subsampling reduces correlation further. Modeling spatial correlation explicitly or adopting robust loss functions are complementary fixes, while $\alpha$ should always be tuned on validation data rather than treated as a universal constant.
 
-With these trade-offs and mitigations in view, the natural next question is how these classical formulations carry over—or give way—in modern production robotics stacks.
+### 2.7.9 Measurement Models in Modern Systems
 
-### 2.7.9 What Survived
+These classical measurement models continue to operate in modern robotics software stacks. Scan matchers and visual SLAM systems share the core principle of minimizing residuals between predicted and observed measurements, while adapting objective functions and map representations to each application.
 
-The four families in PR §6 remain a valuable mental map for designing and debugging perception pipelines, yet it would be misleading to call every modern scan matcher or visual SLAM system a **direct descendant** of those exact formulas. Modern systems share the overarching pattern of comparing predicted observations against measurements, even when their objective functions and map representations diverge.
+In the [Nav2 AMCL documentation](https://docs.nav2.org/rolling/configuration_and_development/configuration_guide/others/configuring_amcl/) for ROS2's standard 2D localization package, the `laser_model_type` setting selects among `beam`, `likelihood_field`, and `likelihood_field_prob`, defaulting to `likelihood_field`. It also provides the `max_beams` parameter for the beam subsampling discussed earlier, along with `beam_skip_*` options in `likelihood_field_prob` mode to skip dynamic-obstacle beams that do not match the vast majority of particles.
 
-In 2D navigation, the [Nav2 AMCL documentation](https://docs.nav2.org/configuration/packages/configuring-amcl.html) exposes three laser sensor models—`beam`, `likelihood_field`, and `likelihood_field_prob`—defaulting to `likelihood_field`. Its `max_beams` setting controls uniform scan subsampling, whereas the `beam_skip_*` parameters belong specifically to `likelihood_field_prob` and discard beams that conflict with a majority of particles (a distinct mechanism from ordinary subsampling). Configured defaults like `sigma_hit` and `lambda_short` serve as practical starting values rather than universally converged outputs from a single EM run.
+Other LiDAR systems choose matching objectives tailored to their map representations. Cartographer pairs correlative scan matching on probability grids with nonlinear optimization, while `hdl_localization` registers 3D point clouds via Normal Distributions Transform (`NDT_OMP` or `NDT_CUDA`). Neither implements a likelihood-field distance transform directly, though NDT's Gaussian voxel approximation plays a functionally analogous role as a smooth 3D field.
 
-Other LiDAR systems adopt altogether different matching objectives. Cartographer pairs correlative scan matching on probability grids with nonlinear optimization, while `hdl_localization` registers 3D point clouds via Normal Distributions Transform (`NDT_OMP` or `NDT_CUDA`). Both compare incoming scans against a map, yet neither implements a likelihood-field distance transform; similarly, ESDF planners and neural implicit maps store distance or implicit fields for planning and reconstruction without deriving from PR's sensor likelihood model.
+The range-bearing model (PR Eq. 6.41), camera reprojection residuals, and dense bundle adjustment in deep-learning systems such as DROID-SLAM share the same backbone: each predicts sensor observations from pose and scene structure to form residuals. They differ mainly in observation space, data association, noise assumptions, and optimization variables.
 
-The same caution applies to landmark and visual SLAM. Range-bearing observation equations (Eq. 6.40), pinhole reprojection residuals, and DROID-SLAM's dense bundle adjustment all compare predicted observations with sensor measurements, yet their measurement spaces, correspondence pipelines, noise assumptions, and state parameterizations are fundamentally distinct rather than steps along a single historical lineage. Likewise, fiducial markers simplify data association without eliminating false detections.
+These measurement models also return as core building blocks in later chapters. In Ch.14 §14.7.6, `beam_range_finder_model` or the likelihood field plugs directly into `measurement_model` inside the MCL pseudocode. In §14.7B, occupancy grid mapping uses `inverse_sensor_model` in the opposite direction to update cell occupancy probabilities from sensor measurements.
 
-Ultimately, `hit`, `short`, `max`, and `rand` are mixture components approximating how range errors arise—not separate physical channels inside a sensor—and choosing a measurement model depends on your hardware, environment, outlier profile, compute budget, and calibration data.
+---
 
-To see how `beam_range_finder_model` is invoked inside a full localization loop and how `inverse_sensor_model` drives occupancy mapping, jump ahead to Ch.14 §14.7. Before building those full SLAM pipelines, however, we need the shared mathematical toolkit—coordinate transformations, linear algebra, Lie groups, and Bayesian filtering—that turns raw sensor streams into 3D state estimates, which is the focus of Ch.3.
+That completes the physics and probabilistic measurement models for cameras, LiDAR, IMUs, GNSS, and radar. When bringing up a sensor in the field for the first time, however, hardware connection problems often appear before code or math issues.
 
 > **⚠ Sensor connection check**: When a sensor stops publishing data, check physical cables, IP/subnet settings, power rails, and USB bandwidth alongside software drivers. System tools like `dmesg`, `lsusb`, and `ping` quickly reveal whether the fault lies at the hardware or driver layer.
 
 > **Technical Timeline: sensor technology**
-> - **~2010**: 2D LiDAR and standard frame cameras anchored most mobile-robot research, while real-time stereo range remained tightly constrained by onboard compute and scene texture.
-> - **2010s**: Affordable RGB-D cameras and compact multi-beam 3D LiDARs unlocked indoor 3D reconstruction and outdoor mapping, while camera–IMU VIO matured from lab prototypes into deployed robotics and AR products.
-> - **Late 2010s to early 2020s**: Non-repetitive prism scanners, MEMS mirrors, and flash architectures expanded under the umbrella of `solid-state LiDAR`, alongside growing research in event cameras and automotive imaging radar; price and performance varied too widely across tiers to capture with a single trendline.
-> - **2020s**: Spinning and solid-state LiDARs coexist across platforms because field of view, range, resolution, motion distortion, and cost impose distinct trade-offs, while event cameras and Doppler radar see targeted adoption in high-speed, HDR, and adverse-weather regimes.
-> - **Design implication**: Changing a sensor's scan pattern or timestamp layout alters core assumptions in motion deskewing, extrinsic calibration, and data association—always inspect actual sampling geometry and noise statistics rather than relying on a hardware category label.
+> - **~2010**: 2D LiDAR and standard frame cameras anchored most mobile-robot research, while real-time stereo range remained constrained by onboard compute.
+> - **2010s**: RGB-D cameras such as Kinect (2010) and compact multi-beam 3D LiDARs became widespread, while camera–IMU VIO entered robotics and AR products.
+> - **Late 2010s to early 2020s**: Non-repetitive prism scanners, MEMS mirrors, and flash architectures appeared under the umbrella of `solid-state LiDAR`, alongside growing research in event cameras and automotive imaging radar. Price and performance varied widely across tiers.
+> - **2020s**: Spinning and solid-state LiDARs are chosen according to field of view, range, resolution, motion distortion, and cost, while event cameras and Doppler radar serve high-speed, HDR, and adverse-weather regimes.
+> - **Design implication**: Changing a sensor's scan pattern or timestamp layout alters core assumptions in motion deskewing, extrinsic calibration, and data association. Always inspect actual sampling geometry and noise statistics when switching sensors.
+
+Cameras, LiDAR, IMUs, GNSS, and radar capture the physical world through different signals and produce distinct error distributions. Transforming beam endpoints from the robot frame to the global frame already relies on rotation matrices, while modeling sensor noise and error propagation builds on Gaussian distributions, expectations, and gradient-based optimization. Ch.3 covers the mathematical foundations behind those operations: linear algebra and Lie groups ($SO(3), SE(3)$) for 3D rotations and transformations, probability and Bayesian estimation for uncertainty, and calculus and optimization for solving estimation problems.

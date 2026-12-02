@@ -1,43 +1,49 @@
 # Ch.7 — Motion Planning & Trajectory Optimization
 
-Controllers from Ch.6 can track a reference path and regulate contact forces, yet they still need a feasible reference to follow. Motion planning and trajectory optimization supply that reference: motion planning searches for a collision-free geometric path from A to B around obstacles and joint limits, while trajectory optimization refines that geometry into a smooth, time-parameterized trajectory that respects the robot's dynamics and minimizes a chosen cost.
+Controllers from Ch.6 track a given target or trajectory, yet they first need a collision-free path and a physically executable trajectory to follow. To move from A to B, a robot must clear obstacles while obeying joint limits as well as motor torque and velocity bounds. **Motion planning** builds the geometric skeleton of that movement by finding a collision-free path. **Trajectory optimization** then adds timing, dynamics constraints, and a cost function to shape it into a smooth, efficient trajectory.
 
 ---
 
 ## 7.1 Why Study Motion Planning
 
-Suppose you command a 6-axis robot arm to pick up a cup. Inverse kinematics (Ch.4) yields the target joint angles, yet linearly interpolating every joint from the current pose to the target pose does not produce a straight line in 3D workspace—the links swing along curved arcs that can drive the arm straight through the table or into its own base.
+Suppose you command a 6-axis robot arm to pick up a cup on a table. Inverse kinematics (IK) yields the target joint angles, yet linearly interpolating every joint from the current pose to the target pose does not produce a straight line in 3D workspace. Instead, the links swing along curved arcs that can drive the arm into the table edge or into its own base. Conversely, moving only the end-effector along a straight line in workspace can run into joint limits or singularities along the way.
 
-Before the controller executes a single torque command, motion planning must answer three questions:
+Motion planning answers three questions:
 - Does a collision-free path from the start pose to the goal exist?
-- If so, which path minimizes distance, travel time, or jerk?
-- Can the robot follow that path while obeying dynamic constraints such as velocity and torque limits?
+- If multiple paths exist, which one is shortest, fastest, or smoothest?
+- Can the robot follow that path while obeying dynamic constraints such as torque, velocity, and acceleration limits?
+
+To handle these questions mathematically, we first need a coordinate space that expresses both the pose of a volumetric robot arm and its collision status together.
 
 ---
 
 ## 7.2 Configuration Space (C-space)
 
-Planning directly in 3D workspace is awkward because an articulated robot is not a single point—at every candidate pose, every link occupies a different volume in space. **Configuration space (C-space)** flips that geometry on its head by encoding the robot's entire pose as one coordinate vector.
+In 3D workspace, a robot is a volumetric body made of links joined together. Checking whether the entire arm collides with obstacles in workspace is cumbersome because every link's 3D position and orientation must be tested separately at each step. Turning that view around, we can collapse every pose the robot can take into a single point in an abstract space, simplifying the problem considerably.
 
-For an n-DOF robot, the **configuration** is the joint vector `q = (q1, q2, ..., qn)`, and the n-dimensional space of all such vectors is the **C-space** (for a standard manipulator, C-space coincides with joint space). Meanwhile, 3D obstacles in the workspace map onto **C-space obstacles**: the set of all configurations `q` where any link collides with the environment or another link.
+For an $n$-DOF robot, the pose is completely determined by $n$ joint values $q = (q_1, q_2, \dots, q_n)$ (joint space). The $n$-dimensional space of all such vectors $q$ is the **configuration space (C-space)**. The set of configurations $q$ that collide with workspace obstacles or the robot's own body forms the **C-space obstacle**, while the safe, collision-free region is the free C-space.
 
-Thinking in C-space reduces an articulated rigid-body avoidance problem to navigating a single dimensionless point through free C-space. The catch is that computing the explicit boundary of a C-space obstacle in high dimensions is intractable. Practical planners therefore never construct C-space obstacles explicitly; instead, they sample or search over configurations and query a fast geometric collision checker to test whether each candidate `q` is valid.
+Moving the problem into C-space reduces collision avoidance for a bulky, articulated arm to finding a path for a single point from start to goal while avoiding the obstacle region. The robot's volume is already absorbed into the C-space obstacle boundaries.
+
+However, the exact geometric boundary of a C-space obstacle requires passing through a high-dimensional nonlinear transformation (forward kinematics, FK), making it prohibitively hard to compute analytically in advance. Instead of precomputing an entire C-space obstacle map, practical planners repeatedly call a **collision checker**: given a candidate configuration $q$, it computes each link's 3D pose via FK and returns a boolean collision verdict.
+
+With that representation in place, finding a path means moving a single point across C-space. The first strategy is to partition the space into a fine grid or graph and apply a classical graph-search algorithm.
 
 ---
 
 ## 7.3 Graph Search-Based Planning
 
-Once the problem is navigating a point through free C-space, the most direct strategy is to discretize the space into a grid or graph and run a classical shortest-path algorithm.
+Discretizing continuous C-space at fixed intervals turns each state into a vertex and each move to an adjacent state into an edge. Applying a shortest-path search algorithm to this graph then finds a collision-free path systematically.
 
 ### Dijkstra's Algorithm
 
-Dijkstra's algorithm finds minimum-cost paths on any graph with nonnegative edge weights by expanding vertices in order of cumulative cost from the start. Implemented with a binary heap and adjacency lists, its time complexity is $O((V+E)\log V)$, and a single-goal query can terminate as soon as the goal node is settled rather than traversing the entire graph.
+Dijkstra's algorithm guarantees the shortest path from a start vertex to other vertices on any graph with nonnegative edge weights. Implemented with a binary heap and adjacency lists, its time complexity is $O((V+E)\log V)$. For a single-goal query, the search can terminate without traversing the entire graph as soon as the goal vertex is popped and its shortest distance is settled. However, because it ignores the direction toward the goal and expands outward in concentric waves from the start, it visits many unnecessary vertices in high-dimensional or large maps.
 
 ### A* Algorithm
 
-Dijkstra's algorithm expands outward symmetrically in every direction, including away from the target. A* speeds up search by adding a heuristic estimate of the remaining distance to the goal, steering node expansion toward promising regions. Graph-search A* guarantees an optimal path whenever the heuristic is admissible (never overestimates) and consistent (satisfies the triangle inequality). Although a strong heuristic typically cuts down node expansions dramatically, A* is not guaranteed to outperform Dijkstra on every graph topology.
+A* adds a heuristic estimate $h(n)$ of the remaining cost to the goal onto Dijkstra's accumulated cost $g(n)$, ordering node expansions by $f(n) = g(n) + h(n)$ to steer the search toward the target. Whenever the heuristic $h(n)$ is admissible (never overestimates the true remaining cost) and consistent (satisfies the triangle inequality), graph-search A* still guarantees an optimal path while expanding far fewer nodes. Of course, if evaluating the heuristic itself is too expensive, total runtime can still exceed Dijkstra's despite expanding fewer nodes, so choosing a lightweight distance function is important.
 
-The implementation below demonstrates A* on an 8-connected 2D occupancy grid, where Euclidean distance provides a natural consistent heuristic matching diagonal step costs.
+The implementation below demonstrates A* on an 8-connected 2D occupancy grid of 0 (free) and 1 (obstacle) that allows diagonal moves, using Euclidean distance as the heuristic to find the shortest path.
 
 ```python
 import heapq
@@ -84,15 +90,15 @@ def astar_2d(grid, start, goal):
 
 ### Pros and Cons
 
-A search algorithm that explores every reachable cell on a finite grid is resolution-complete for that **discrete problem**, yet two limitations restrict grid search in robotics. First, a coarse discretization can seal off narrow passages that exist in continuous space. Second, uniform grids succumb to the **curse of dimensionality**: discretizing a 6-DOF robot arm into just 100 cells per axis produces 100^6 = 10^12 cells—far beyond practical memory or compute budgets.
+Graph search that exhaustively explores every reachable cell on a finite grid has **completeness** within that discretized problem: if a solution exists on the grid, it will find it. However, passages narrower than the grid resolution vanish from the map as grid cells fill with obstacles. This is the limitation of resolution completeness.
 
-Sampling-based planners emerged specifically to break through this dimensional barrier.
+The more decisive bottleneck is the **curse of dimensionality**, because the number of grid cells grows exponentially with the number of joints. Discretizing a 6-DOF robot arm into just 100 cells per axis already produces $100^6 = 10^{12}$ cells, which cannot even fit in memory. For high-dimensional C-spaces such as multi-joint robot arms, planners therefore turn away from pre-partitioning the space and toward **sampling-based planners** that draw random points and connect them.
 
 ---
 
 ## 7.4 Sampling-Based Planners
 
-Instead of partitioning the entire C-space into a fixed grid upfront, sampling-based planners probe free space with random configurations and link collision-free pairs into a tree or graph. Because they check validity only at sampled points and connecting segments, they scale gracefully to high-DOF manipulators and frequently pair with graph search or optimization-based smoothing.
+Instead of partitioning the entire C-space into a grid, sampling-based planners draw random points (samples) in the space and link collision-free pairs with line segments, cutting computation drastically. Although this approach cannot sweep every cell like a grid, it satisfies **probabilistic completeness**, meaning that if a solution exists, increasing the number of samples eventually finds it. When needed, it is also combined with optimization-based planning or graph search.
 
 ### RRT (Rapidly-exploring Random Tree)
 
@@ -107,7 +113,7 @@ Proposed by LaValle (1998), RRT explores high-dimensional spaces by anchoring a 
 6. If q_new is near the goal, terminate. Otherwise go back to 2.
 ```
 
-The Python implementation below turns this loop into a runnable planner, adding a 10% goal bias so the tree steers toward the target whenever a clear corridor opens up, and validating each segment by testing interpolated points along the edge.
+The Python implementation below turns this loop into a runnable planner, adding a 10% goal bias so the tree converges toward the target, and validating each segment by testing interpolated points along the edge.
 
 ```python
 import numpy as np
@@ -173,24 +179,27 @@ class RRT:
 
 ### RRT* (Optimal RRT)
 
-Standard RRT finds a feasible path quickly, yet its random branches often meander well beyond the shortest route. Karaman & Frazzoli (2011) resolved this with **RRT***: whenever a new node joins the tree, the planner inspects nearby vertices and rewires parent connections if routing through the new node yields a shorter path from the start. This local rewiring guarantees asymptotic optimality—as sample counts approach infinity, the solution converges toward the true minimum-cost path. In practice, however, RRT* converges slowly, so under tight real-time deadlines engineers often reach for RRT-Connect instead and smooth the path afterward.
+Standard RRT finds a feasible path quickly, yet because it never changes a node's parent once connected, its paths can take inefficient detours. Proposed by Karaman & Frazzoli (2011), RRT* inspects existing nodes within a neighborhood radius whenever a new node $q_{\text{new}}$ is added and selects the lowest-cost parent. Conversely, if routing a nearby node through $q_{\text{new}}$ yields a shorter path, the planner reconnects that neighbor's parent, a step called **rewiring**. This yields **asymptotic optimality**, meaning the solution converges to the optimal path as the number of samples increases.
+
+That optimality is not free. Because the planner must search for neighbors within the radius and re-run collision checks on every iteration, RRT* carries higher computational cost than standard RRT. Under tight real-time deadlines, a common strategy is therefore to find a feasible path quickly with RRT-Connect (below) and then refine it with post-processing such as path shortcutting or trajectory optimization.
 
 ### PRM (Probabilistic Roadmap)
 
-While RRT solves a single start-to-goal query from scratch, **PRM** (Kavraki et al., 1996) amortizes planning cost across repeated queries in the same environment:
+While RRT grows a new tree for every start-to-goal query, **PRM** (Kavraki et al., 1996) targets multi-query settings. In a static industrial robot workcell where the layout stays fixed and only the start-goal pair changes across repeated requests, re-exploring the space from scratch on every cycle is wasteful.
 
-- **Phase 1 (offline)**: Sample configurations across the C-space and connect nearby collision-free pairs to construct a persistent roadmap graph.
-- **Phase 2 (online)**: Attach the current start and goal to the roadmap and extract a path with standard graph search such as A*.
-
-When a robot performs hundreds of picks inside a static industrial workcell, PRM avoids rebuilding the free-space representation on every cycle.
+PRM splits the work into two phases:
+1. **Phase 1 (offline roadmap construction)**: Sample points across the C-space, keep the collision-free ones, and link nearby pairs with collision-free edges to build a persistent graph.
+2. **Phase 2 (online path query)**: Connect the current start and goal to the existing roadmap and extract a shortest path immediately using graph search such as A*.
 
 ### RRT-Connect
 
-Proposed by Kuffner & LaValle (2000), **RRT-Connect** grows two trees simultaneously—one rooted at the start and one at the goal—and greedily extends them toward each other until they meet. Because bidirectional search shrinks the unexplored gap from both ends, it finds an initial feasible path much faster than single-tree RRT, and several MoveIt2 OMPL example configurations select `RRTConnect` as the default planner config (though the actual default depends on the distribution and user configuration).
+Proposed by Kuffner & LaValle (2000), **RRT-Connect** maximizes single-query speed by growing two trees simultaneously, one from the start and one from the goal, and extending them toward each other until they meet. Because bidirectional search shrinks the unexplored gap from both ends, it finds an initial feasible path quickly and sees wide use in practice. Several MoveIt2 OMPL example configurations specify `RRTConnect` as the default planner config, though the actual default depends on the distribution and user configuration.
 
 ### The OMPL Library
 
-The Open Motion Planning Library ([OMPL](https://ompl.kavrakilab.org/)), developed by the Kavraki Lab at Rice University, is a C++ library implementing dozens of sampling-based planners including RRT, RRT*, RRT-Connect, PRM, EST, and KPIECE. OMPL intentionally separates graph/tree exploration from geometry: it does not perform collision checking itself, instead delegating validity tests to a user-supplied state validity checker. MoveIt2 pairs OMPL with the Flexible Collision Library (FCL) to assemble an end-to-end motion planning pipeline, as shown in the simplified ROS2 snippet below.
+Developed by the Kavraki Lab at Rice University, the Open Motion Planning Library (**OMPL**, https://ompl.kavrakilab.org/) is a standard open-source C++ library. It provides dozens of sampling-based planners, including RRT, RRT*, RRT-Connect, PRM, EST, and KPIECE, under a unified interface.
+
+OMPL separates search from geometry: it does not perform kinematics or collision checking itself, instead querying a user-supplied `StateValidityChecker` callback to test whether a configuration $q$ is valid. MoveIt2 pairs OMPL with the Flexible Collision Library (FCL) to build its motion planning pipeline, as shown in the simplified ROS2 `MoveItPy` snippet below.
 
 ```python
 # OMPL-based motion planning in MoveIt2 (ROS2 Python API, simplified)
@@ -202,7 +211,7 @@ arm = moveit.get_planning_component("manipulator")
 # set the goal
 arm.set_goal_state(configuration_name="home")
 
-# plan (default: OMPL RRT-Connect)
+# plan (default planner depends on config; commonly RRTConnect)
 plan_result = arm.plan()
 
 if plan_result:
@@ -211,7 +220,7 @@ if plan_result:
 ```
 
 > **Further reading**
-> - [LaValle, "Planning Algorithms"](http://lavalle.pl/planning/) — free online textbook. The standard reference for motion planning.
+> - [LaValle, "Planning Algorithms"](https://lavalle.pl/planning/) — free online textbook, widely used in motion planning courses.
 > - [OMPL](https://ompl.kavrakilab.org/) — open-source motion planning library.
 > - [MoveIt2 Tutorials](https://moveit.picknik.ai/) — hands-on motion planning guide on ROS2.
 
@@ -224,11 +233,11 @@ Sampling-based planners return a collision-free geometric path, yet that raw pat
 - It ignores robot dynamics, checking only static kinematics.
 - It carries no timing, leaving velocity and acceleration profiles unspecified.
 
-Trajectory optimization bridges geometry and physics. Rather than merely connecting waypoints, it solves for a continuous, time-parameterized trajectory that minimizes an objective—such as duration, energy, or jerk—while satisfying dynamic equations, collision avoidance, and joint or torque limits.
+**Trajectory optimization** fills these gaps. Using numerical optimization, it solves for a time-parameterized trajectory $x(t), u(t)$ that minimizes a cost function such as duration, energy, or smoothness measured by squared acceleration or jerk. At the same time, the trajectory must satisfy the dynamics equations, collision avoidance, and joint and torque limits.
 
 ### Direct Collocation
 
-The most general way to transcribe a continuous trajectory optimization problem for a numerical solver is **direct collocation**. Instead of integrating dynamics sequentially, collocation discretizes the horizon into `N` time intervals and treats both the states `x_k` and control inputs `u_k` at every knot point as simultaneous decision variables, enforcing the system dynamics as algebraic equality constraints between adjacent steps:
+A standard way to solve trajectory optimization is **direct collocation**. It divides the continuous trajectory into $N$ time intervals and treats both the states $x_k$ and control inputs $u_k$ at every time step as optimization decision variables, tying the physical dynamics together as equality constraints between adjacent steps:
 
 ```
 minimize    Σ_k L(x_k, u_k) * dt                    (cost)
@@ -238,23 +247,27 @@ subject to  x_{k+1} = f(x_k, u_k)   for all k       (dynamics)
             x_N = x_goal                             (terminal condition)
 ```
 
-This transcription turns the problem into a single large, sparse nonlinear program (NLP) that interior-point solvers such as IPOPT handle efficiently. Direct collocation handles dynamics and path constraints simultaneously and yields smooth trajectories, though its non-convexity makes it sensitive to the initial guess and vulnerable to local optima.
+This transcription turns the problem into a single large nonlinear program (NLP) that numerical optimization solvers such as IPOPT solve at once. Direct collocation handles dynamics and complex constraints cleanly inside one problem to produce smooth trajectories, though its non-convexity makes results sensitive to the initial guess and prone to local optima.
 
 ### Direct Shooting
 
-**Direct shooting** takes the opposite trade-off: it eliminates the state variables `x_k` from the optimization vector, leaving only the control sequence `{u_0, u_1, ..., u_{N-1}}` as decision variables while computing states through forward simulation. Although this shrinks the number of decision variables, long-horizon rollouts of unstable systems (such as an inverted pendulum) amplify tiny input perturbations exponentially, making gradients poorly conditioned and optimization unstable.
+Whereas direct collocation keeps both states and inputs as variables, **direct shooting** drops the states $x_k$ from the decision variables and optimizes only the control sequence $\{u_0, u_1, \dots, u_{N-1}\}$. Each state is computed instead by simulating the dynamics forward from the initial state $x_0$.
+
+Although this shrinks the number of decision variables, in unstable systems such as an inverted pendulum even small input changes make the rollout diverge, blowing up optimization gradients and hindering convergence. For unstable nonlinear dynamics or long time horizons, direct collocation or multiple shooting, which retain the states as explicit variables, is therefore more stable.
 
 ### CHOMP (Covariant Hamiltonian Optimization for Motion Planning)
 
-Proposed by Ratliff et al. (2009), **CHOMP** starts from a naive initial trajectory—typically a straight-line interpolation—and refines it via gradient descent on a combined collision and smoothness objective. Using a covariant inner product propagates local obstacle gradients smoothly along neighboring waypoints rather than kinking individual points. CHOMP excels at smoothing paths in moderately cluttered scenes, though it struggles with narrow passages and can stall in local minima.
+Proposed by Ratliff et al. (2009), **CHOMP** starts from a rough initial trajectory, such as straight-line interpolation or an RRT path, and updates it iteratively along the gradient of a combined obstacle-collision and trajectory-smoothness cost. Because it uses a covariant gradient that accounts for velocity and acceleration structure rather than a plain Euclidean gradient, the entire trajectory smooths out elastically instead of kinking at a single point. CHOMP is straightforward to implement and effective for refining existing paths, though as a local optimizer it struggles to push trajectories around the far side of a narrow passage.
 
 ### TrajOpt
 
-**TrajOpt** (Schulman et al., 2014) replaces gradient descent with sequential convex optimization (SQP): each iteration builds a linear or quadratic approximation of the costs and constraints around the current trajectory and optimizes within a trust region where that approximation remains valid. Because collision avoidance uses signed-distance costs that remain informative even inside penetration, TrajOpt escapes shallow collisions cleanly—though like all local optimization on non-convex problems, it offers no global optimality guarantee.
+Proposed by Schulman et al. (2014), **TrajOpt** uses **sequential convex optimization**. At each iteration it approximates the original nonlinear objective and constraints around the current trajectory with linear and quadratic functions, solving a convex subproblem within a trust region so the approximation stays valid. Because collision avoidance uses signed-distance costs and their gradients, TrajOpt handles 3D mesh obstacles naturally. Still, as long as the underlying problem is non-convex, TrajOpt finds a local optimum rather than a global one.
 
 ### Trajectory Optimization with CasADi
 
-CasADi is a widely used framework that pairs symbolic expression graphs and automatic differentiation with NLP solvers such as IPOPT, sitting alongside Drake, direct solver APIs, and JAX-based implementations in practice. The script below uses CasADi's `Opti` stack to implement direct collocation on a 1D double integrator, minimizing squared control effort over a fixed horizon subject to force and velocity bounds.
+When implementing direct-collocation trajectory optimization in practice, using a framework that handles automatic differentiation and NLP solver interfacing is much faster. **CasADi** bundles symbolic computation, automatic differentiation, and interfaces to solvers such as IPOPT and SNOPT. Drake and JAX-based implementations are also widely used.
+
+The script below solves a 1D double-integrator problem using CasADi's `Opti` interface. It moves a $1\text{ kg}$ mass over $5\text{ s}$ ($N=50$, $\Delta t=0.1\text{ s}$) from position 0 and velocity 0 to position 1 and velocity 0. Along the way, it minimizes the integral of squared control effort while keeping velocity within $\pm 2\text{ m/s}$ and force within $\pm 5\text{ N}$.
 
 ```python
 import casadi as ca
@@ -335,24 +348,26 @@ manipulator:
   longest_valid_segment_fraction: 0.01
 ```
 
-In a complete pick-and-place application, perception and planning interleave across seven stages:
-1. **Object recognition**: estimate the target object's 6-DoF pose from perception sensors.
-2. **Grasp planning**: select a feasible gripper pose and pre-grasp offset around the object.
-3. **Approach trajectory**: plan a collision-free motion to the pre-grasp approach point above the object.
-4. **Grasp**: close the gripper and attach the object to the planning scene.
-5. **Retreat trajectory**: lift the grasped object clear of the support surface.
-6. **Place trajectory**: plan motion to the target placement pose while checking collisions for both arm and carried object.
-7. **Release**: open the gripper and detach the object.
+In a typical pick-and-place pipeline, MoveIt2 steps through seven stages:
+1. **Object recognition**: estimate the target object's 6-DOF pose using a camera or depth sensor.
+2. **Grasp planning**: choose a feasible gripper position and pose around the object geometry for a stable, collision-free grasp.
+3. **Approach trajectory**: plan a motion from the current pose to the pre-grasp pose just above the object.
+4. **Grasp**: move carefully down to the target pose and close the gripper.
+5. **Retreat trajectory**: lift the grasped object off the table. At this point the object is also attached to the Planning Scene as part of the robot for collision checking.
+6. **Place trajectory**: plan motion to just above the target placement location.
+7. **Release**: set the object down and open the gripper.
 
-Across every motion stage, MoveIt2 enforces joint limits and checks self-collisions as well as obstacle clearance automatically.
+Generating the motion paths in steps 3, 5, and 6 while automatically enforcing collision avoidance and joint limits is MoveIt2's primary role.
 
 ---
 
 ## 7.7 Advanced: Optimization-Based Planning
 
+MoveIt2's default pipeline layers a time profile onto a geometric path that steers an arm through free space around obstacles. However, when dynamics and contact forces themselves shape the trajectory, as when a legged robot places a foot or a manipulator pushes and pulls an object, geometric path search alone falls short. In these cases, the entire problem is formulated directly as constrained nonlinear optimization.
+
 ### Constrained Nonlinear Optimization
 
-Once we move beyond geometric paths to dynamic feasibility, most robot trajectory optimization problems share a single mathematical template—a constrained nonlinear program (NLP):
+Once we move beyond geometric paths to dynamic feasibility, most robot trajectory optimization problems share a single mathematical template, a constrained nonlinear program (NLP):
 
 ```
 minimize    Σ L(x_k, u_k) + Φ(x_N)
@@ -361,13 +376,13 @@ subject to  x_{k+1} = f(x_k, u_k)           (dynamics)
             g(x_k, u_k) <= 0                 (inequality constraints: collisions, torque limits, etc.)
 ```
 
-Here `L` captures running stage costs (such as control effort or tracking error) and `Φ` scores the terminal state, while equality and inequality constraints enforce dynamics, actuator bounds, and obstacle avoidance. IPOPT (Interior Point Optimizer) is the workhorse solver for problems of this form, and CasADi wires into IPOPT by default.
+Here $L$ captures running stage costs (such as control effort or tracking error) and $\Phi$ scores the terminal state, while equality and inequality constraints enforce dynamics, actuator bounds, and obstacle avoidance. IPOPT (Interior Point Optimizer) and SNOPT are widely used solvers for problems of this form, as in the CasADi example above.
 
 ### Contact-Implicit Trajectory Optimization
 
-Standard trajectory optimization assumes the contact sequence—which foot or finger touches which surface, and at what exact time step—is fixed in advance. For tasks with rich, unpredictable contact transitions such as legged locomotion over uneven terrain or dexterous in-hand manipulation, hardcoding the contact schedule is brittle. **Contact-implicit trajectory optimization** lets the solver discover when and where contacts form and break on its own.
+Standard trajectory optimization assumes the contact sequence, meaning which foot or finger touches which surface and at what exact time step, is fixed in advance. For tasks with changing contact modes such as legged locomotion or dexterous object manipulation, **contact-implicit trajectory optimization** lets the solver discover the contact sequence and timing itself.
 
-To give the optimizer that freedom, we include normal contact forces `F_n` alongside the state and input variables and couple them to the signed separation distance `d` through **complementarity constraints**:
+To give the optimizer that freedom, we include normal contact forces $F_n$ as decision variables alongside states and inputs, and write the physics as three lines of **complementarity constraints**:
 
 ```
 F_n >= 0                   (contact force cannot pull)
@@ -375,58 +390,62 @@ d >= 0                     (object cannot go below the floor)
 F_n * d = 0                (zero force when separated, zero distance when in contact)
 ```
 
-Physically, these three lines encode rigid unilateral contact: surfaces only push (`F_n >= 0`), bodies never interpenetrate (`d >= 0`), and at least one of force or gap must vanish (`F_n * d = 0`). Mathematically, that bilinear product makes the problem an **MPCC** (Mathematical Program with Complementarity Constraints), which violates standard constraint qualifications and stalls naive NLP solvers. In practice, solvers rely on relaxation schemes (replacing `F_n * d = 0` with `F_n * d <= eps` and annealing `eps`) or smoothed compliant contact models. Drake offers no single pre-wrapped class for this method out of the box; instead, practitioners construct it by adding contact complementarity constraints directly to a `MathematicalProgram`.
+Physically, when the separation distance $d > 0$, the contact force $F_n$ must be zero, whereas a pushing force $F_n > 0$ requires contact ($d = 0$). This formulation is called an **MPCC** (Mathematical Program with Complementarity Constraints). Although an MPCC is formally a type of NLP, the complementarity constraint $F_n \cdot d = 0$ makes the feasible set ill-posed for standard NLP solvers to converge reliably.
+
+Posa, Cantu & Tedrake (2014) overcame this by rewriting the constraint as $F_n \cdot d \le 0$ and solving it using SNOPT's elastic mode. For difficult problems, they also used a homotopy strategy that relaxes the constraint to $F_n \cdot d \le \epsilon$ to find an initial solution and then anneals $\epsilon$ down to zero. Meanwhile, smoothed contact models that approximate contact forces with smooth functions instead of complementarity constraints are also widely studied. In Drake, these contact complementarity constraints can be added directly via the `MathematicalProgram` API.
 
 ### Connection to Real-Time Re-planning and MPC
 
-In a static workcell, planning a full trajectory offline once is enough. When humans, moving targets, or modeling errors disturb the scene, however, the robot must continuously re-plan online—which is precisely where trajectory optimization and Ch.6's Model Predictive Control (MPC) converge.
+In a static workcell, planning a full trajectory offline once is enough. When humans, moving targets, or modeling errors disturb the scene, however, the robot must continuously re-plan online, which is where trajectory optimization and Ch.6's Model Predictive Control (MPC) (§6.5) meet.
 
-MPC operates as short-horizon trajectory optimization inside a feedback loop: at every control cycle, the controller solves a trajectory problem over a brief lookahead window, executes only the first control input, measures the actual resulting state, and re-solves from there. Thus, offline motion-planning trajectory optimization computes an entire trajectory in one pass before execution, whereas online MPC repeatedly re-solves a truncated horizon in real time.
+MPC operates as short-horizon trajectory optimization inside a feedback loop. At every control cycle, the controller solves a trajectory problem over a brief lookahead window, executes only the first control input, measures the actual resulting state, and re-solves from there. Thus, offline trajectory optimization computes an entire trajectory in one pass before execution, whereas online MPC repeatedly re-solves a truncated horizon in real time.
 
 ---
 
 ## 7.8 Advanced: Task and Motion Planning (TAMP)
 
-Motion planning assumes someone has already chosen *what* to move, *where* to grasp it, and *in what order*. Real manipulation tasks—even something as ordinary as "place the cup on the shelf"—intertwine discrete task choices with continuous geometry. Executing that instruction breaks down into four coupled steps:
+Earlier sections assumed a geometric target was already given, such as moving from the current joint angles to a specified target pose. When a robot receives an everyday instruction such as "place the cup from the kitchen table onto the living room shelf," it must solve four coupled levels together:
 
-1. Recognize where the cup sits in the scene.
-2. Choose a continuous grasp pose that can lift the cup without colliding with the table or shelf.
-3. Sequence the discrete high-level actions: approach → grasp → lift → move → place.
-4. Plan a collision-free joint trajectory for each continuous motion stage.
+1. **Perception**: locate the cup and shelf with a camera.
+2. **Grasp pose**: choose a continuous grasp orientation for lifting the cup.
+3. **Symbolic planning**: sequence the discrete high-level actions (`approach → grasp → lift → move → place`).
+4. **Motion planning**: find a collision-free continuous trajectory for each motion stage.
 
-Step 1 belongs to perception, step 2 is a continuous geometric choice (which grasp pose to use), step 3 is **symbolic planning** (which actions to execute, and in what order), and step 4 is **motion planning** (how the joints move during each step). **Task and Motion Planning (TAMP)** couples the symbolic and geometric layers so an infeasible grasp forces the symbolic planner to pick a different action sequence (for example, moving an obstructing mug aside first). Frameworks such as PDDLStream factor out continuous parameter choices like step 2 into modular geometric samplers.
+Step 3 (task sequencing) and steps 2 and 4 (geometry and motion planning) are tightly coupled. For example, if the upper shelf has low clearance, a top-down grasp cannot slide the cup onto the shelf; the robot must either grasp the cup from the side from the outset or set it down and re-grasp midway. **Task and Motion Planning (TAMP)** solves symbolic action sequencing (task planning) and continuous spatial movement (motion planning) together as a single coupled problem.
 
 ### PDDLStream
 
-Developed at MIT, **PDDLStream** extends classical symbolic planning in PDDL (Planning Domain Definition Language) by attaching declarative **streams**—conditional generators that sample continuous parameters such as valid grasp poses, placement poses, and collision-free kinematic trajectories on demand while the symbolic search looks for a feasible plan skeleton.
+Developed at MIT, **PDDLStream** (Garrett et al., 2020) represents discrete symbolic actions in PDDL (Planning Domain Definition Language), the classical AI language for action sequences and preconditions. Meanwhile, continuous parameter choices such as valid grasp poses, placement poses, and collision-free kinematic trajectories are factored out into declarative conditional generators called **streams**. This separation allows the symbolic planner to query and compose continuous values on demand.
 
 ### LLM-Based Task Planning
 
 Large language models have spurred active research aimed at replacing hand-authored PDDL domains with open-vocabulary reasoning:
 
-- **SayCan** (Google, 2022): pairs an LLM that scores candidate natural-language skills by task relevance with a learned affordance value function that scores whether each skill is physically executable in the current scene; their product selects the next action.
-- **Code as Policies** (Google, 2023): prompts an LLM to synthesize executable Python control code directly from natural-language instructions, bridging high-level logic and perception/motion primitives.
-- **Inner Monologue** (Google, 2022): closes the loop by feeding scene descriptions, success detectors, and failure messages back to the LLM so it replans iteratively when actions fail.
+- **SayCan** (Google, CoRL 2022): pairs an LLM that scores candidate skills by relevance to the natural-language instruction with a learned affordance value function that scores whether each skill can succeed in the current scene. Multiplying the two scores selects the next skill and filters out actions that make linguistic sense but are physically impossible.
+- **Code as Policies** (Google, arXiv 2022 / ICRA 2023): prompts an LLM to synthesize executable Python control code that writes conditionals and loops and calls geometric APIs directly from natural-language instructions.
+- **Inner Monologue** (Google, CoRL 2022): feeds environment feedback, such as action success/failure signals and current scene descriptions, back to the LLM in text form so it replans dynamically rather than planning once open-loop.
 
-Despite rapid progress, LLM-based TAMP remains largely experimental for tight physical constraints. Language models struggle with fine millimeter clearances, cluttered collision geometry, and precision assembly, so reliable systems still pair LLMs for high-level semantic sequencing with classical geometric motion planners at the execution layer.
+Despite rapid progress, LLM-based systems remain focused on high-level action sequencing. Geometric constraints and physical execution, such as avoiding collisions through narrow gaps or performing precision assembly, still depend on lower-level motion planners and learned control skills.
 
-Both classical TAMP and these LLM pipelines assume deterministic dynamics and fully known state. Once both motion and sensing become stochastic, planning must move into belief space, as covered in §7.9 Advanced: POMDP.
+All planners up through §7.8 and TAMP assumed a deterministic world where the robot knows its state and map accurately and actions yield exact outcomes. When dynamics and sensor observations become stochastic, planning must move into belief space in §7.9.
 
 ---
 
 ## 7.9 Advanced: Decision-Making Under Uncertainty (POMDP and Belief Space Planning)
 
-Everything in §7.1–§7.8 assumed the robot knows its exact state and the environment geometry. Real robots never enjoy that certainty: wheel encoders drift, cameras lose texture, and sensors return noisy, partial measurements. When a robot cannot tell which end of a symmetric corridor it occupies, or whether a door ahead is latched or ajar, planning solely from its "most likely state" fails—it may drive straight into a hazard it thought was elsewhere. Instead, the planner must reason directly over the **belief** (the posterior probability distribution over states). Thrun, Burgard, and Fox's *Probabilistic Robotics* §15.2 and §16 develop this framework in detail. (Section, table, equation, and figure numbers cited below follow the 1999–2000 early draft; in the 2005 MIT Press edition, MDPs appear in Chapter 14, POMDPs in Chapter 15, and approximate solvers such as QMDP, AMDP, and MC-POMDP in Chapter 16.)
+Real robots never enjoy that certainty: sensors return noisy, partial measurements, and wheels slip. Trouble follows when a robot cannot tell whether it is on the left or right side of a symmetric corridor, or whether a door ahead is open or closed. Planning solely from its "most likely state" easily leads to the wrong action. Under high uncertainty, the planner must reason directly over the **belief**, the probability distribution over all possible states.
+
+> **Note**: This section follows Thrun, Burgard, and Fox's *Probabilistic Robotics* §15.2 and §16. Section, table, equation, and figure numbers cited below follow the 1999–2000 early draft; in the 2005 MIT Press edition, MDPs appear in Chapter 14, POMDPs in Chapter 15, and approximate solvers such as QMDP, AMDP, and MC-POMDP in Chapter 16.
 
 ### 7.9.1 Introduction: Three Paradigms
 
-Consider a single left-right symmetric corridor containing a Goal at one end, a Pit at the other, and a Robot that starts near the center. Depending on what uncertainty they model, three planning paradigms prescribe completely different trajectories:
+In a left-right symmetric corridor containing a Goal, a Pit, and a Robot, three planning paradigms behave completely differently depending on how much uncertainty they model:
 
-- **Classical planning** assumes full state observability and deterministic transitions. A* from §7.3 belongs here: it computes one shortest path offline and expects no surprises during execution.
-- **MDP (Markov Decision Process)** keeps full state observability while allowing stochastic actions. Its policy $\pi: s \to a$ maps every concrete state to an action, so near a narrow passage or pit an MDP planner steers wider to hedge against motion noise. Ch.8 §8.2 builds directly on this formulation.
-- **POMDP (Partially Observable MDP)** drops both assumptions: actions *and* observations are stochastic, so the true state is hidden behind noisy measurements. Its policy $\pi: b \to a$ therefore maps a belief $b$ to an action. In the symmetric corridor, the robot initially holds a bimodal belief split across both sides, so instead of gambling on a straight dash toward the goal, it deliberately detours into an asymmetric landmark region to collapse its uncertainty before committing—a hallmark behavior called **active information gathering**.
+- **Classical planning** assumes full state observability and deterministic transitions. A* from §7.3 belongs here: it computes one shortest path offline and does not even need to re-check sensors during execution.
+- **MDP (Markov Decision Process)** keeps full state observability while allowing stochastic actions. Its policy $\pi: s \to a$ maps every concrete state to an action, so near a narrow passage or pit an MDP planner chooses a safer detour even if it is slightly longer. Ch.8 §8.2 builds directly on this formulation.
+- **POMDP (Partially Observable MDP)** drops both assumptions: actions *and* observations are stochastic, so the true state is hidden behind noisy measurements. Its policy $\pi: b \to a$ maps the posterior belief $b$ to an action. In the symmetric corridor, the robot initially cannot tell which side it is on, so instead of dashing straight for the goal, it deliberately detours toward an asymmetric landmark to resolve its position before committing. Moving intentionally to reduce uncertainty is called **active information gathering**.
 
-Notice the strict nesting: classical $\subset$ MDP $\subset$ POMDP. Robot uncertainty splits along two axes—**action uncertainty** (where the robot meant to go versus where it landed) and **perceptual uncertainty** (where the robot actually is versus what its sensors report). MDPs address only the first; POMDPs address both. Whereas Ch.3's Bayes filters *tracked* the belief distribution from sensor streams, this section determines what actions to *choose* with that tracked belief.
+The three paradigms form a strict hierarchy: classical $\subset$ MDP $\subset$ POMDP. Robot uncertainty splits along two axes: **action uncertainty**, where the robot goes versus where it meant to go, and **perceptual uncertainty**, where the robot actually is versus what its sensors report. MDPs address only the first, while POMDPs address both. Whereas Ch.3's Bayes filters track the belief distribution from sensor streams, POMDPs choose what action to take given that tracked belief.
 
 <!-- DEMO: pomdp_three_paradigms.html -->
 
@@ -436,7 +455,9 @@ Comparing Bellman backups side by side reveals immediately why POMDPs are so muc
 
 $$C^T(s) = \max_a \int \left[ c(s') + C^{T-1}(s') \right] P(s' \mid a, s)\, ds'$$
 
-To handle partial observability, we elevate the state $s$ to the belief $b$, yielding the POMDP value backup:
+This section follows the notation of *Probabilistic Robotics* Chapters 15 and 16. Here $c$ denotes the immediate payoff, $C^T$ the value function with remaining horizon $T$, and $P(s' \mid a, s)$ the state transition probability, corresponding respectively to $r$, $V$, and $p(x' \mid x, a)$ in Ch.8 §8.2.
+
+In a partially observable environment (POMDP), the robot does not know the true state $s$ and only knows its belief $b$. Shifting perspective turns a POMDP into **a continuous-state MDP that treats the belief $b$ as a new state** in place of $s$. Substituting $b$ for $s$ in the Bellman equation above directly yields the POMDP value iteration equation:
 
 $$C^T(b) = \max_a \int \left[ c(b') + C^{T-1}(b') \right] P(b' \mid a, b)\, db' \tag{16.2}$$
 
@@ -452,7 +473,7 @@ $$V(b) = \max_a \left[ r(b, a) + \gamma \sum_{o'} P(o' \mid b, a)\, V(B(b, a, o'
 
 where $r(b,a) = \sum_s b(s)\, c(s,a)$ is the expected immediate reward under belief $b$, and eq. (16.2) expresses its finite-horizon counterpart.
 
-A key algebraic observation makes this formulation workable. Once the robot takes action $a$ and receives observation $o'$, the resulting posterior belief $B(b, a, o')$ is *uniquely* determined by the Bayes filter—no extra randomness remains in the belief transition itself. Consequently, the daunting integral over all possible next beliefs $b'$ collapses into an integral (or sum) over possible observations $o'$:
+One property makes this formulation workable. Once the robot takes action $a$ and receives observation $o'$, the resulting posterior belief $B(b, a, o')$ is uniquely determined by the Bayes filter, leaving no extra randomness in the belief transition itself. Consequently, the integral over all possible next beliefs $b'$ collapses into an integral (or sum) over possible observations $o'$:
 
 $$C^T(b) = \max_a \int \left[ c(B(b, a, o')) + C^{T-1}(B(b, a, o')) \right] P(o' \mid a, b)\, do' \tag{16.34}$$
 
@@ -460,7 +481,7 @@ where the Bayes filter belief update operator is:
 
 $$B(b, a, o')(s') = \frac{1}{P(o' \mid a, b)}\, P(o' \mid s') \int P(s' \mid a, s)\, b(s)\, ds$$
 
-In discrete state and observation spaces these integrals reduce to finite sums, and this observation-space reformulation underpins nearly every modern POMDP solver.
+In discrete state and observation spaces these integrals reduce to finite sums. This observation-space reformulation is the starting point for the alpha-vector solution that follows.
 
 ### 7.9.3 Four-State Toy Example
 
@@ -468,8 +489,8 @@ Before proving the general geometry of POMDP value functions, it helps to trace 
 
 **Setup:**
 - States $s_1, s_2, s_3, s_4$, with the robot starting in either $s_1$ or $s_2$.
-- Action $a_1$ (information gathering): swaps $s_1 \leftrightarrow s_2$ with probability 0.9 while yielding an informative observation.
-- Action $a_2$ (termination): moves to terminal state $s_3$ (reward +80) from $s_1$ or $s_4$ (reward −80) from $s_2$.
+- Action $a_1$ (information gathering): swaps $s_1 \leftrightarrow s_2$ with probability $0.9$ (remaining in place with probability $0.1$).
+- Action $a_2$ (termination): moves to terminal state $s_3$ (reward $+100$) or $s_4$ (reward $-100$) and ends the episode. From $s_1$, $a_2$ goes to $s_3$ with probability $0.9$ and $s_4$ with probability $0.1$; from $s_2$, it goes to $s_4$ with probability $0.9$ and $s_3$ with probability $0.1$. The expected rewards are therefore $+80$ at $s_1$ and $-80$ at $s_2$.
 - Observations $o_1, o_2$: emitted with probabilities $(0.7, 0.3)$ from $s_1$ and $(0.4, 0.6)$ from $s_2$.
 - Belief $b = (p_1, p_2)$ with $p_1 + p_2 = 1$, leaving a single free scalar parameter $p_1 \in [0, 1]$.
 
@@ -478,7 +499,7 @@ Before proving the general geometry of POMDP value functions, it helps to trace 
 Because expected immediate reward weights state rewards by belief, $c(b) = \sum_i c(s_i) p_i$ is linear in $b$. Choosing $a_2$ immediately with discount $\gamma = 0.9$ yields:
 $$C^1(b, a_2) = \gamma(80 p_1 - 80 p_2) = 72 p_1 - 72 p_2$$
 
-Choosing $a_1$ does not terminate, leaving only its near-zero immediate reward: $C^1(b, a_1) \approx 0$. Maximizing over both actions gives the horizon-1 value function:
+Choosing $a_1$ does not terminate, so it does not reach the rewarded terminal states ($s_3$, $s_4$), giving $C^1(b, a_1) = 0$. Maximizing over both actions gives the horizon-1 value function:
 $$C^1(b) = \max\{ 0,\; 72p_1 - 72p_2 \}$$
 
 Visually, $C^1(b)$ is the upper envelope of two straight lines, bending sharply at $p_1 = 0.5$: when $p_1 > 0.5$ the robot gambles on $a_2$, whereas below 0.5 it prefers $a_1$.
@@ -488,12 +509,16 @@ Visually, $C^1(b)$ is the upper envelope of two straight lines, bending sharply 
 With two steps remaining, taking $a_1$ first lets the robot observe $o_1$ or $o_2$, update its belief via Bayes' rule, and then act optimally on the second step. Summing the expected values over both observations gives:
 $$C^2(b, a_1) = \max\{0,\; -18.79 p_1 + 38.23 p_2\} + \max\{0,\; -33.05 p_1 + 13.61 p_2\} = \max\{0,\; -18.79 p_1 + 38.23 p_2,\; -51.84 p_1 + 51.84 p_2\}$$
 
-(Coefficients follow directly from substituting the transition/observation probabilities into the belief update; among the four linear combinations formed by pairing per-observation choices, $-33.05 p_1 + 13.61 p_2$ lies strictly below $-18.79 p_1 + 38.23 p_2$ for all beliefs and is pruned.)
+Each coefficient follows directly from substituting the transition probabilities, observation probabilities, and belief update into the backup. Pairing the per-observation choices yields four linear combinations, among which $-33.05 p_1 + 13.61 p_2$ lies strictly below $-18.79 p_1 + 38.23 p_2$ for all beliefs and is pruned.
+
+In the original *Probabilistic Robotics* example, action $a_1$ swaps states with probability $0.9$ from $s_1$ and $0.8$ from $s_2$, giving eq. (16.27) as $C^2(b) = \max\{0,\; -33.048 p_1 + 7.776 p_2,\; 72 p_1 - 72 p_2\}$. Here both swap probabilities are simplified to $0.9$.
 
 Combining $a_1$ with the immediate termination line for $a_2$ (which dominates the constant 0 piece) yields the full horizon-2 value function:
 $$C^2(b) = \max\{ -51.84 p_1 + 51.84 p_2,\; -18.79 p_1 + 38.23 p_2,\; 72 p_1 - 72 p_2 \}$$
 
-Now three linear segments form the upper envelope, and each additional horizon step adds more segments. Crucially, the resulting value function is always **convex** over belief space: $\beta C(b) + (1-\beta) C(b') \geq C(\beta b + (1-\beta) b')$. Intuitively, uncertainty is costly—a blended belief forces the robot to choose one action for an ambiguous mixture of states, earning less than the weighted average of acting with certainty in each state separately.
+Increasing the horizon from 1 to 2 increases the number of linear segments from two to three. Intuitively, the middle linear segment ($-18.79 p_1 + 38.23 p_2$) corresponds to the information-gathering policy that executes $a_1$ first and then decides whether to take $a_2$ depending on the observation.
+
+A value function formed as the maximum of linear functions is always **convex** over belief space: $\beta C(b) + (1-\beta) C(b') \geq C(\beta b + (1-\beta) b')$. Intuitively, uncertainty is costly: a blended belief forces the robot to choose one action for an ambiguous mixture of states, earning less than the weighted average of acting with certainty in each state separately.
 
 <!-- DEMO: pomdp_toy_pwlc.html -->
 
@@ -501,7 +526,8 @@ Now three linear segments form the upper envelope, and each additional horizon s
 
 The upper-envelope geometry we just saw is not an accident of four states; an inductive argument proves that finite-state POMDP value functions are always **piecewise-linear convex (PWLC)**.
 
-In the base case ($T=1$), expected immediate reward $c(b) = \sum_i c(s_i) p_i$ is linear in belief, so $C^1(b) = \max_a \sum_i C^1_{a,i}\, p_i$ is the maximum over one linear function per action. For the inductive step, assume $C^{T-1}(b)$ is PWLC and substitute it into eq. (16.34). When we expand $C^{T-1}(B(b,a,o'))$, the nonlinear normalization denominator $1/P(o'\mid a, b)$ inside the Bayes update cancels cleanly against the weighting factor $P(o'\mid a, b)$ in eq. (16.34), leaving each term $\langle \phi, B(b,a,o') \rangle \cdot P(o'\mid a, b)$ strictly linear in $b$. Because the maximum of sums of maxima of linear functions remains a maximum of linear functions, $C^T(b)$ stays PWLC for every finite horizon $T$.
+- **Base case ($T=1$)**: Expected immediate reward $c(b) = \sum_i c(s_i) p_i$ is linear in belief. When rewards depend only on state as in Thrun et al. Table 16.1, $C^1(b) = \gamma \sum_i c(s_i)\, p_i$ is a single linear function, matching the boundary condition $|\Phi^1| = 1$ in Table 16.1, line 2. In the four-state example above, rewards are reached only by choosing $a_2$, so $C^1(b)$ becomes the maximum of two action-specific linear functions (eq. 16.11). In either case, $C^1(b)$ is PWLC.
+- **Inductive step**: Assume $C^{T-1}(b)$ is PWLC and substitute it into eq. (16.34). When we expand $C^{T-1}(B(b,a,o'))$, the nonlinear normalization denominator $1/P(o'\mid a, b)$ inside the Bayes update cancels cleanly against the weighting factor $P(o'\mid a, b)$ in eq. (16.34). Each term $\langle \phi, B(b,a,o') \rangle \cdot P(o'\mid a, b)$ therefore remains strictly linear in $b$. Because the maximum of sums of maxima of linear functions is still a maximum of linear functions, $C^T(b)$ stays PWLC for every finite horizon $T$.
 
 Each linear segment is parameterized by a coefficient vector called an **alpha-vector** $\phi$, allowing the value function to be written compactly as the upper envelope over a finite set $\Phi$ of alpha-vectors:
 
@@ -509,11 +535,11 @@ $$V(b) = \max_\phi \langle \phi, b \rangle$$
 
 or explicitly $V(b) = \max_{\phi \in \Phi} \sum_i \phi_i\, p_i$.
 
-Each alpha-vector represents the state-by-state value of committing to one specific *conditional policy*—a root action followed by observation-contingent future plans. That combinatorial branching is where exact planning explodes: before pruning, the number of candidate alpha-vectors grows doubly exponentially as $|\Phi^T| = |A| \cdot |\Phi^{T-1}|^{|\mathcal{O}|}$. Even in our minimal example with two actions, two observations, and $|\Phi^0| = 1$, the count jumps from $|\Phi^1| = 2$ and $|\Phi^2| = 2 \cdot 2^2 = 8$ to $|\Phi^3| = 2 \cdot 8^2 = 128$ and $|\Phi^4| = 2 \cdot 128^2 = 32768$, rendering exact enumeration impractical for realistic horizons.
+Each alpha-vector represents the state-by-state value of committing to one specific *conditional policy*, a root action followed by observation-contingent future plans. That combinatorial branching is where exact planning explodes. Before pruning, the number of candidate alpha-vectors grows doubly exponentially as $|\Phi^T| = |A| \cdot |\Phi^{T-1}|^{|\mathcal{O}|}$. Even in a minimal problem with two actions, two observations, and $|\Phi^1| = 1$, the count jumps across $|\Phi^2| = 2 \cdot 1^2 = 2$, $|\Phi^3| = 2 \cdot 2^2 = 8$, and $|\Phi^4| = 2 \cdot 8^2 = 128$ to $|\Phi^5| = 2 \cdot 128^2 = 32{,}768$. Exact enumeration therefore becomes impractical for long horizons.
 
 ### 7.9.5 LP Solution
 
-To tame that doubly exponential explosion as much as possible in an exact solver, we can cast the nested max–sum–max backup as a linear program (LP) that detects and prunes dominated alpha-vectors before they multiply across subsequent steps.
+To tame that doubly exponential explosion, exact solvers cast the nested max–sum–max backup as a linear program (LP) that detects and prunes dominated alpha-vectors before they multiply across subsequent steps.
 
 The **reduction principle** converts any maximum into linear inequalities: $C = \max_a x(a)$ becomes $\min C$ subject to $\{C \geq x(a) \;\forall a\}$. Extending that trick to $C = \sum_i \max_a x(a,i)$ requires introducing a selector $a(\cdot)$ that assigns an action to every state $i$ and imposing $\{C \geq \sum_i x(a(i),i)\}$ over all $|A|^{|\mathcal{S}|}$ combinations.
 
@@ -541,21 +567,22 @@ Algorithm finite_world_POMDP(T):
         Φᵗ = Φᵗ ∪ { ⟨a, φ⟩ }
 
   # remove dominated alpha-vectors (pruning)
+  # added from the text's pruning description (not in Table 16.1)
   Φᵀ = prune(Φᵀ)
   return Φᵀ
 ```
 
 ---
 
-Even with LP pruning, $|\Phi^T|$ grows doubly exponentially. With just a horizon of 3, 3 actions, and 5 observations, the pre-pruning alpha-vector count already reaches roughly $10^{14}$, far exceeding what any realistic domain can tolerate. Exact POMDP solvers therefore serve mainly as a theoretical benchmark, motivating the approximate methods below.
+Even with LP pruning, $|\Phi^T|$ grows doubly exponentially. With 3 actions, 5 observations, and $|\Phi^1|=1$, the counts already climb to $|\Phi^2|=3$ and $|\Phi^3|=3 \cdot 3^5=729$. By horizon 4, the number of pre-pruning alpha-vectors reaches $3 \cdot 729^5 \approx 6 \times 10^{14}$, far exceeding what any realistic domain can tolerate. Exact POMDP solvers therefore serve mainly as a theoretical benchmark, motivating the approximate methods below.
 
 ### 7.9.6 General POMDP
 
-If exact LP solutions already choke on small finite-state problems, moving to continuous state spaces—such as 2D or 3D robot poses—pushes exact backups completely out of reach. In continuous space, each alpha-vector becomes a continuous function rather than a finite array; eq. (16.34) still holds formally, yet $\Phi^{T-1}$ turns into an infinite-dimensional set of functions:
+If exact LP solutions already struggle on small finite-state problems, moving to continuous state spaces such as 2D or 3D robot poses pushes exact backups completely out of reach. In continuous space, each alpha-vector becomes a continuous function rather than a finite array. Formally, eq. (16.34) still holds, yet $\Phi^{T-1}$ turns into an infinite-dimensional set of functions:
 
 ---
 
-**Algorithm: POMDP(T)** (Thrun et al., Table 16.2, adapted, compressed)
+**Algorithm: POMDP(T)** (reformulating Thrun et al. eq. (16.34) as function sets; the original general algorithm is in Table 16.2)
 
 ```
 Algorithm POMDP(T):
@@ -572,16 +599,16 @@ Algorithm POMDP(T):
 
 ---
 
-Because storing, integrating, and pruning arbitrary sets of continuous functions is intractable in practice, this algorithm remains an idealized blueprint. Practical continuous-space solvers replace exact function sets with sample-based or statistical approximations—most notably MC-POMDP and AMDP.
+Because storing, integrating, and pruning arbitrary sets of continuous functions is intractable in practice, this algorithm remains an idealized blueprint. Practical continuous-space solvers replace exact function sets with sample-based or statistical approximations, notably MC-POMDP and AMDP.
 
 ### 7.9.7 MC-POMDP
 
-Once exact belief representations hit a wall, the natural next step is Monte Carlo approximation: represent the belief with a cloud of weighted particles and estimate value backups from simulated rollouts. Whereas Ch.3 §3.11 used the particle filter purely for state estimation, **MC-POMDP** moves that same particle filter inside the planning loop.
+Once exact belief representations hit a wall, Monte Carlo approximation offers a natural alternative. **MC-POMDP (Monte Carlo POMDP)** moves the **particle filter** used for state estimation in Ch.3 §3.11.3 directly inside the planning loop (see Ch.3 §3.11.3). Instead of handling complex probability distributions over continuous space directly, it approximates the belief with a finite set of weighted particles $\theta = \{\langle s^{(i)}, w^{(i)} \rangle\}$. At the same time, it replaces exact value-iteration backups with simulated rollout samples.
 
-Here a belief $\theta$ is stored as a set of weighted particles $\langle s^{(i)}, w^{(i)} \rangle$. When the robot takes action $a$ and observes $o'$, the Bayes filter update $B(b, a, o')$ operates directly on the particle cloud:
+When the robot takes action $a$ from belief $\theta$ and observes $o'$, the Bayes filter update $B(b, a, o')$ operates directly on the particle cloud:
 
 ```
-Algorithm particle_filter_belief_update(θ, a, o'):
+Algorithm particle_filter_belief_update(θ, a, o'):   # Thrun et al., Table 16.3, adapted
   θ' = ∅
   for i = 1 to N:
     s ~ θ                         # sample a particle
@@ -596,7 +623,7 @@ Instead of integrating over all possible observations and states analytically, M
 
 ---
 
-**Algorithm: MC-POMDP** (Thrun et al., Table 16.3, skeleton adapted)
+**Algorithm: MC-POMDP** (summarized from Thrun et al., §16.4)
 
 ```
 Algorithm MCPOMDP(belief_database):
@@ -622,26 +649,26 @@ This sample-based backup implements the Bellman Q-function update (eq. 16.78):
 
 $$Q(\theta_t, a_t) \leftarrow \mathbb{E}\left[ R(o_{t+1}) + \gamma \max_{\bar{a}} Q(\theta_{t+1}, \bar{a}) \right]$$
 
-from which the greedy policy follows directly (eq. 16.79):
+where $R(o_{t+1})$ is the payoff received at the next time step, and the greedy policy selects the action with the highest Q-value (eq. 16.79):
 
 $$\sigma^Q(\theta) = \arg\max_{\bar{a}} Q(\theta, \bar{a})$$
 
-A subtle implementation detail is how to generalize $Q(\theta, a)$ to unseen beliefs $\theta'$. Because $\theta$ is an unordered particle set, it could not be fed directly into fixed-order feedforward neural networks of that era. Thrun et al. instead maintained a database of $\langle \theta, a, Q \rangle$ tuples and evaluated unseen beliefs via $k$-nearest neighbors under KL divergence approximated with Gaussian kernel density estimation (KDE). Modern architectures can substitute permutation-invariant set encoders and neural value networks, yet the underlying algorithmic skeleton remains the same.
+One implementation question is how to generalize $Q(\theta, a)$ to unseen beliefs $\theta'$. Because $\theta$ is an unordered particle set, it could not be fed directly into fixed-order feedforward neural networks of that era. Thrun et al. instead maintained a database of $\langle \theta, a, Q \rangle$ tuples and evaluated unseen beliefs via $k$-nearest neighbors under KL divergence approximated with Gaussian kernel density estimation (KDE). Modern architectures can substitute permutation-invariant set encoders such as PointNet, DeepSets, or Attention to encode particle sets directly.
 
-To populate the belief database efficiently, the outer loop can either hold a fixed dataset or generate beliefs online through $\varepsilon$-greedy simulation trials—focusing computation on the narrow subset of beliefs the robot actually encounters in motion.
+To populate the belief database efficiently, the outer loop can run $\varepsilon$-greedy simulation episodes instead of iterating over a fixed list of beliefs, focusing computation on the beliefs the robot actually encounters in motion.
 
 ### 7.9.8 Experiments: Heaven/Hell and Find-and-Fetch
 
-Two classic experiments in *Probabilistic Robotics* illustrate how MC-POMDP discovers active information gathering automatically without handcrafted heuristics:
+Two classic experiments in *Probabilistic Robotics* illustrate how MC-POMDP learns policies that gather missing information before acting:
 
-- **Heaven/Hell problem**: In a T-shaped corridor, one end holds heaven (+1) and the other holds hell (−1), and only a priest stationed near the entrance knows which is which. Acting greedily on the initial ambiguous belief sends the robot into hell half the time, whereas MC-POMDP learns a detour that first visits the priest to gather a reliable observation before committing to the goal.
-- **Find-and-Fetch (monocular camera)**: Tasked with retrieving a target using only a monocular camera—which measures bearing to the object but not range—MC-POMDP learns to translate sideways across multiple viewpoints, shrinking depth uncertainty through triangulation before moving in to grasp.
+- **Heaven/Hell problem**: In a 2D synthetic environment, the agent starts in the bottom-left corner. Heaven lies in either the top-left or bottom-right corner, and hell lies in the opposite one. The agent does not know which is which at the start, cannot observe its own coordinates directly, and suffers 5% random noise on every move. However, it can visit a priest in the top-right corner for a hint. Across all 13 experiments, MC-POMDP consistently learned a successful policy within 17 episodes, visiting the priest first to confirm the goal before heading directly to heaven.
+- **Find-and-Fetch (monocular camera)**: A simulated RWI B21 robot must locate an object placed somewhere nearby (at floor or table height) and grasp it with a gripper. A single image from a monocular camera cannot resolve 3D range to the object, and initially the object may lie outside the camera's field of view. After roughly 4,000 iterations, the grasp success rate exceeded 80%, with successful trajectories first looking around to bring the object into view and narrow down its position before approaching and picking it up.
 
-In both domains, tracking the full belief distribution inside the planner produces deliberate sensing detours that decoupled "estimate-then-act-greedily" pipelines never discover.
+In both experiments, tracking the belief explicitly inside the planner led it to incorporate information-gathering actions into its plan even though they yield no immediate reward.
 
 ### 7.9.9 AMDP — Dimensionality Reduction via Belief Statistics
 
-MC-POMDP retains the full particle cloud, which keeps belief representation faithful at the cost of sample-based Q lookup. **Augmented MDP (AMDP)** takes an even simpler route between the two extremes of tractable MDPs (polynomial in $|S|$) and exact POMDPs (doubly exponential): along real robot trajectories, beliefs rarely wander across the entire infinite-dimensional belief space, instead concentrating along a low-dimensional manifold.
+MC-POMDP retains the full particle cloud, which keeps the belief representation faithful at the cost of sample-based Q lookup. **Augmented MDP (AMDP)** takes an even simpler route between tractable MDPs (polynomial in $|\mathcal{S}|$) and exact POMDPs (doubly exponential). Along real robot trajectories, beliefs rarely wander across the entire infinite-dimensional belief space, instead concentrating along a narrow, regular low-dimensional manifold.
 
 AMDP compresses each belief $b$ into a compact summary vector $\bar{b} = f(b)$ and runs ordinary MDP value iteration directly over $\bar{b}$. The standard summary pairs the robot's most likely state with the belief's differential entropy (eq. 16.80):
 
@@ -651,9 +678,9 @@ where the entropy
 
 $$H[b] = -\int b(s) \ln b(s)\, ds \tag{16.81}$$
 
-quantifies uncertainty ("how lost I am"). Keeping only $\arg\max_s b(s)$ reduces the problem back to an ordinary MDP that ignores localization risk; appending $H[b]$ explicitly informs the planner when its state estimate is deteriorating. Although this two-number summary is not guaranteed to be a *sufficient statistic*—Thrun et al. explicitly caution that "the sufficient statistic assumption rarely holds"—empirical navigation results confirm that it captures enough uncertainty structure to drive sensible decisions.
+quantifies uncertainty. Keeping only $\arg\max_s b(s)$ reduces the problem back to an ordinary MDP that ignores localization risk; appending $H[b]$ adds both where the robot believes it is and how confident it is in that belief to the state variable. Although Thrun et al. acknowledge that this pair rarely satisfies the mathematical assumption of a *sufficient statistic*, empirical coastal navigation results show that it suffices to select sensible paths.
 
-Replacing $s$ with $\bar{b}$ turns belief planning back into standard value iteration:
+Replacing $s$ with $\bar{b}$ turns belief planning back into standard value iteration (*Probabilistic Robotics* §15.3.3):
 
 ---
 
@@ -674,7 +701,7 @@ Algorithm Augmented_MDP_value_iteration():
 
 ---
 
-Its structure mirrors `MDP_value_iteration` (*Probabilistic Robotics* §15.3.3), substituting $\bar{b}$ for $s$. The induced transition model $P(\bar{b}' \mid a, \bar{b})$ integrates over all underlying beliefs mapping to $\bar{b}$ and resulting updated beliefs mapping to $\bar{b}'$ (eq. 16.85):
+The induced transition model $P(\bar{b}' \mid a, \bar{b})$ integrates over all underlying beliefs mapping to $\bar{b}$ and resulting updated beliefs mapping to $\bar{b}'$ (eq. 16.85):
 
 $$P(\bar{b}' \mid a, \bar{b}) = \int\!\!\int\!\!\int I_{f(b)=\bar{b}}\, I_{f(B(o',a,b))=\bar{b}'}\, P(o' \mid s') P(s' \mid a, s) P(s \mid b)\, ds\, ds'\, do'\, db$$
 
@@ -682,33 +709,37 @@ Because evaluating that integral analytically is prohibitive, practical implemen
 
 ### 7.9.10 Coastal Navigation Example
 
-**Coastal navigation** provides the clearest demonstration of how AMDP reshapes robot paths once uncertainty enters the state. Consider crossing a wide open room: a conventional MDP planner takes the shortest straight line straight across the center, where a short-range LiDAR or camera sees only blank, distant walls, causing position uncertainty (entropy) to balloon until the robot arrives near the goal without knowing where it is.
+**Coastal navigation** provides the clearest demonstration of how AMDP behaves once uncertainty enters the state.
 
-In the exact same room, an AMDP planner deliberately chooses a **curved path hugging the walls**. Near walls and corners, sensor measurements anchor the pose estimate and keep entropy low; because entropy enters the augmented state and cost, the planner favors information-rich corridors automatically—just as a pre-GPS ship hugs the coastline to stay oriented by visible landmarks. As shown in Thrun et al.'s Figure 16.5, shrinking sensor range drives the arrival entropy of a conventional planner sharply upward, whereas the coastal AMDP planner keeps arrival entropy nearly flat. The same principle drives modern Active SLAM—which penalizes pose covariance along candidate trajectories—and next-best-view planning.
+Consider crossing a wide open room. A conventional MDP planner takes the shortest straight line across the center, where walls and pillars lie out of laser range. Position uncertainty (entropy) grows unchecked until the robot arrives near the goal unsure of where it is.
+
+In the exact same room, an AMDP planner deliberately chooses a curved path hugging walls and obstacles. Because entropy $H[b]$ enters the state and the cost penalizes high uncertainty, the planner favors slightly longer routes that keep walls within sensor range so pose entropy stays low. The name comes from pre-GPS navigation, where ships hugged the coastline to stay oriented by visible landmarks.
+
+In Thrun et al.'s Figure 16.5, the paths generated by the two planners across a roughly 40 m wide museum hall diverge starkly. Figure 16.6 then compares belief entropy at the goal as the laser rangefinder's maximum range varies. When the sensor range is short, a robot easily loses track in open space and the coastal planner holds a clear advantage; once the sensor can see across the entire hall, the two planners converge.
+
+Incorporating future uncertainty reduction alongside physical travel distance carries directly into modern **Active SLAM** and **next-best-view planning**. Active SLAM chooses paths that reduce pose uncertainty, while next-best-view planning moves toward viewpoints with the highest expected information gain.
 
 <!-- DEMO: coastal_navigation_amdp.html -->
 
 ### 7.9.11 What Survived
 
-Once uncertainty enters the planner's objective, coastal navigation and active information gathering follow naturally from the belief-space value iteration introduced in §7.9.2. Although exact solvers (§7.9.5 and §7.9.6) remain computationally intractable, modern POMDP planning has flourished across three practical families:
+Modern POMDP solvers have developed along three main families to solve practical-scale problems without doubly exponential blowup:
 
-- **Point-based value iteration (SARSOP, HSVI, PBVI)**: preserves the alpha-vector PWLC representation from §7.9.4 while restricting backups to a reachable sample of belief points, preventing combinatorial explosion.
-- **MCTS family (POMCP, DESPOT)**: pairs Monte Carlo rollouts—echoing §7.9.7's MC-POMDP Q estimation—with online belief-tree search (Silver & Veness, 2010).
-- **Deep POMDP (DRQN, DVRL)**: replaces MC-POMDP's kNN belief lookup with recurrent or variational neural encoders (Igl et al.) whose hidden states serve as learned implicit beliefs.
+- **Point-based value iteration (PBVI, HSVI, SARSOP)**: preserves the alpha-vector PWLC representation from §7.9.4 while restricting backups to a reachable sample of belief points, sharply reducing computation.
+- **Online MCTS family (POMCP, DESPOT)**: instead of precomputing a full policy, POMCP (Silver & Veness, 2010) and DESPOT run online Monte Carlo tree search (MCTS) over a belief tree from the current belief. They estimate Q-values from simulated rollouts, combining §7.9.7's MC-POMDP sampling idea with online tree search.
+- **Deep POMDP (DRQN, DVRL, etc.)**: uses the hidden state of an RNN or Transformer as an implicit belief compressing past observations and actions, approximating Q-functions or policies directly with neural networks.
 
-The same belief-augmented principle appears in Bayes-adaptive MDPs (BAMDP), which maintain a posterior over unknown model parameters as part of the state, as well as Active SLAM and NeRF-based active perception that route trajectories toward high-information viewpoints.
+AMDP's idea of appending uncertainty summaries to the state also survived in **Bayes-adaptive MDPs (BAMDP)**, which place a posterior over model parameters into the state, and in Active SLAM, which adds pose covariance penalties to the cost function.
 
-Notice the boundary separating these planners from Ch.8 §8.3: POMDP planning computes policies *given* known transition and observation models—without a model, even MC-POMDP cannot simulate belief rollouts—whereas deep RL algorithms such as PPO and SAC learn policies purely from experience without an explicit dynamics model. MC-POMDP bridges the two worlds by tracking beliefs with a known model while estimating Q-values from sampled experience.
-
-Across exact value iteration, particle-based MC-POMDP, and entropy-compressed AMDP, the core goal remains identical: balancing task progress against active information gathering whenever sensors see only part of the truth.
+POMDP planning computes optimal policies under uncertainty *given* known transition and observation models. By contrast, model-free deep RL methods such as PPO and SAC in Ch.8 §8.3 learn policies purely from experience without a model. MC-POMDP bridges the two by tracking beliefs with a known model while learning Q-values from simulated experience.
 
 ---
 
 ## 7.10 Further Reading
 
 > **LaValle, "Planning Algorithms"**
-> http://lavalle.pl/planning/
-> Free online. The most comprehensive textbook on motion planning. Written by the originator of RRT, so naturally strong.
+> https://lavalle.pl/planning/
+> Free online. Motion planning textbook by LaValle, who proposed RRT.
 
 > **Russ Tedrake, "Underactuated Robotics" Ch.10: Trajectory Optimization**
 > https://underactuated.csail.mit.edu/trajopt.html
@@ -716,7 +747,7 @@ Across exact value iteration, particle-based MC-POMDP, and entropy-compressed AM
 
 > **Matthew Kelly, "An Introduction to Trajectory Optimization" (SIAM Review 2017)**
 > https://www.matthewpeterkelly.com/research/MatthewKelly_IntroTrajectoryOptimization_SIAM_Review_2017.pdf
-> Solid tutorial comparing direct collocation and shooting. Example code included.
+> Solid tutorial comparing collocation and shooting. Example code included.
 
 > **OMPL**
 > https://ompl.kavrakilab.org/
@@ -732,31 +763,30 @@ Across exact value iteration, particle-based MC-POMDP, and entropy-compressed AM
 
 > **CasADi**
 > https://web.casadi.org/
-> Standard tool for implementing nonlinear trajectory optimization.
+> Widely used tool for implementing nonlinear trajectory optimization.
 
 > **Additional papers**
-> - [Garrett et al., "Integrated Task and Motion Planning" (2021, arXiv:2010.01083)](https://arxiv.org/abs/2010.01083) — the standard TAMP survey paper.
-> - [Janner et al., "Planning with Diffusion for Flexible Behavior Synthesis" (ICML 2022, arXiv:2205.09991)](https://arxiv.org/abs/2205.09991) — the start of trajectory-level diffusion-based planning.
+> - [Garrett et al., "Integrated Task and Motion Planning" (Annual Review of Control, Robotics, and Autonomous Systems 2021, arXiv:2010.01083)](https://arxiv.org/abs/2010.01083) — TAMP survey paper.
+> - [Janner et al., "Planning with Diffusion for Flexible Behavior Synthesis" (ICML 2022, arXiv:2205.09991)](https://arxiv.org/abs/2205.09991) — planning by generating full trajectories with a diffusion model.
 
 ---
 
 ## Technical Timeline
 
 ```
-1979 ── Visibility graph-based path planning
-1996 ── PRM (Kavraki et al.) — the start of sampling-based planning
-1998 ── RRT (LaValle) — an influential single-query sampling planner
-2000 ── RRT-Connect (Kuffner & LaValle) — a variant widely provided by practical motion-planning libraries
+1979 ── Lozano-Pérez & Wesley, visibility graph-based path planning (CACM)
+1996 ── PRM (Kavraki et al.) — sampling-based roadmap
+1998 ── RRT (LaValle) — single-query sampling planner
+2000 ── RRT-Connect (Kuffner & LaValle) — variant included in motion-planning libraries such as OMPL
 2009 ── CHOMP (Ratliff et al.) — gradient-based trajectory optimization
 2011 ── RRT* (Karaman & Frazzoli) — asymptotic optimality guarantee
 2012 ── OMPL introductory paper (IEEE RAM) — unified library of sampling-based planners (1.0 release in 2014)
 2014 ── TrajOpt (Schulman et al.) — sequential convex optimization
-2019 ── MoveIt2 (ROS2) — an open motion-planning framework used in research and industry
-2022 ── SayCan (Google) — LLM + motion planning
-2023 ── Contact-implicit trajectory optimization becomes practical
-2024 ── LLM-based TAMP research spreads
+2014 ── Contact-implicit trajectory optimization (Posa, Cantu & Tedrake, IJRR) — direct method without a pre-specified contact schedule
+2019 ── MoveIt 2 alpha release (ROS 2 Dashing)
+2022 ── SayCan (Google) — selects skills by multiplying LLM scores with a learned affordance value function
 ```
 
 ---
 
-Everything in this chapter relied on an explicit model of geometry, dynamics, or sensor likelihoods. When contact transitions, deformable objects, or unstructured homes resist clean analytical modeling, robots must instead acquire behavior from interaction and demonstration—the domain of robot learning in Ch.8.
+Motion planning, trajectory optimization, and POMDP methods all operate on the premise that geometric models, dynamics, or sensor observation models are given in advance. In complex environments where writing out physical models and transition probabilities by hand is impractical, robots must instead acquire behavior directly from data and experience. Ch.8 covers this robot learning.

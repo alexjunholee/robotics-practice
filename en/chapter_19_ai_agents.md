@@ -1,16 +1,16 @@
 # Ch.19 — Using AI Coding Agents
 
-## 19.1 The Order of Work at the Robot
+Robotics labs now routinely use AI coding agents such as Claude or Copilot to draft small ROS2 nodes and launch files, summarize long logs, or clean up experiment scripts. When physical hardware and real-time communication are involved, however, do not ask vaguely why something "does not work." Capture the robot's current state and hand it over first so the agent can do its job.
 
-AI coding agents are genuinely helpful for drafting small ROS2 nodes, launch files, log summaries, and cleanup scripts for experiments. When debugging on a physical robot, however, always start by capturing live runtime state in terminal output: verify that sensors are enumerated, expected topics exist, QoS profiles match, and hardware devices are mapped into the container.
+## 19.1 Agent Workflow on a Physical Robot
 
-For the full workflow, see [*Researching with AI and Robotics*, Ch.11 — Record the Conditions of Robot Experiments](../../ai-research-practice/guide.html#part-03-rules-11장-로봇-실험의-조건을-기록한다). This chapter summarizes only the runtime checks you need on hand while working through `robotics-practice`.
+AI coding agents are good at code syntax and boilerplate, yet they cannot see which sensors are plugged into the robot in front of you or how its network is wired. Before asking an agent to fix a problem during an experiment, capture the current state from live command output. Start by checking whether the operating system detects the sensors and whether the required topics are actually being published. Next, verify that Quality of Service (QoS) settings match between publisher and subscriber, and that the device files are properly mapped into the container.
 
 ## 19.2 Runtime Signals to Capture First
 
-You cannot read a robot's current state from source code alone. Check ROS2 topics, DDS QoS profiles, `/clock`, the TF buffer, Docker device mappings, the USB bus, the LiDAR IP address, camera exposure, and the Jetson architecture directly from live command output.
+Beyond the baseline checks in Section 19.1, a real robot system requires inspecting timing, bandwidth, and hardware differences. First check `/clock` synchronization, TF buffer status, and USB bus bandwidth. Also verify LiDAR IP connectivity, camera exposure, and target architecture differences on platforms such as Jetson.
 
-When something breaks, capture these baseline signals first:
+When something breaks, collect ROS2 graph, kernel, and USB status signals with the commands below before changing code on a hunch:
 
 ```bash
 ros2 topic list
@@ -21,25 +21,25 @@ sudo dmesg | tail -30
 lsusb -t
 ```
 
-If you are debugging LiDAR or other networked sensors, verify packet delivery next:
+When an Ethernet sensor such as a LiDAR does not respond, check packet arrival before editing any code. That check narrows down whether the issue lies in the network or in the driver and ROS configuration:
 
 ```bash
 ping 192.168.1.201
 sudo tcpdump -i eth0 udp port 2368 -c 10
 ```
 
-For camera issues, check which video devices are attached and which pixel formats or frame rates they advertise:
+If a camera driver fails to produce an image, first check whether the device node is attached and what formats and resolutions it supports:
 
 ```bash
 v4l2-ctl --list-devices
 v4l2-ctl -d /dev/video0 --list-formats-ext
 ```
 
-Hold off on guessing a root cause until you have these outputs. Even bug-free code will fail if a device node never made it into the container, if publisher and subscriber QoS profiles are incompatible, or if multiple sensors share the same USB controller and run short of bandwidth or power.
+Wait until you have checked all of these outputs before diagnosing the cause. Even syntactically sound Python or C++ code fails when the runtime environment breaks down. That happens if a required device is not mounted in the container, if DDS QoS settings are incompatible, or if multiple sensors share a single USB controller and run short of bandwidth or power.
 
 ## 19.3 Information to Attach to a Question
 
-Whenever you ask a colleague or an AI agent to help diagnose a robot runtime issue, attach at least the following context bundle:
+When handing a robot runtime issue to an agent, fill in and attach at least the items below rather than writing a single-line symptom description. With that context, the agent avoids wrong assumptions and pinpoints a cause that fits your actual environment.
 
 ```text
 OS / ROS version:
@@ -55,10 +55,6 @@ dmesg or device log:
 what changed since last working run:
 ```
 
-This bundle gives anyone reading the question a concrete basis for evaluating a fix. Before running any suggested command or patch, verify package support, your active configuration, device permissions, the target CPU/GPU architecture, and the metric conditions.
+Do not run an agent's answer on trust; verify it against the facts you gathered above. Before applying any command or code change, double-check package support, your active configuration files, device permissions, your evaluation metric conditions, and the target architecture, such as x86_64 or arm64.
 
-## 19.4 Where to Read Next
-
-For a complete checklist on robot runtime logs and collaborating effectively with AI agents, see [`ai-research-practice` Ch.11 and Appendix F](../../ai-research-practice/guide.html#part-03-rules-11장-로봇-실험의-조건을-기록한다).
-
-Chapters 1–10 and 12–13 of that same guide lay out broader principles for turning AI-assisted answers into sound research practice. Reading them alongside the runtime checklist helps you compare papers against actual code, keep experimental conditions intact behind every reported number, and tie reviewer claims directly to evidence.
+For a detailed checklist on collaborating with AI agents in a robot runtime environment, see the companion guide: [`ai-research-practice` Ch.11 and Appendix F](../../ai-research-practice/guide.html#part-03-rules-11%EC%9E%A5-%EB%A1%9C%EB%B4%87-%EC%8B%A4%ED%97%98%EC%9D%98-%EC%A1%B0%EA%B1%B4%EC%9D%84-%EA%B8%B0%EB%A1%9D%ED%95%9C%EB%8B%A4) *(Korean only)*.

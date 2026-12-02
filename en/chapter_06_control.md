@@ -1,46 +1,44 @@
 # Ch.6 — Control Theory
 
-Ch. 5 established how applied torques and contact forces accelerate a rigid-body system. Control theory turns that relationship around in real time: given sensor estimates of the robot's state and environment, what actuator commands will drive the system along a desired motion safely, accurately, and without going unstable?
+Ch. 5 established how applied torques accelerate a robot's joints and body, and how to compute the torques required to produce a desired motion. Real robots, however, do not move as cleanly as textbook equations: unmodeled joint friction, changing payload masses, unexpected disturbances, and sensor noise intervene at every instant. Feeding torques computed once from a dynamics model in open loop cannot hold a reference trajectory reliably. Instead, a feedback loop (control) must read sensor measurements and continuously reduce the error against the target.
+
+Control starts with single-loop PID tracking, then moves to state-space representations and LQR for coupled multivariable systems. MPC incorporates physical constraints such as torque limits and obstacles directly into the optimization, while impedance and admittance control regulate physical contact and whole-body control (WBC) coordinates multi-contact motion. Finally, Lyapunov stability along with adaptive and robust control provide mathematical safety guarantees for the closed loop.
 
 ---
 
-## 6.1 Why Learn Control
+## 6.1 Where Control Is Used
 
-Even with an exact dynamics model, commanding raw open-loop torques fails the moment a real robot meets model mismatch, sensor noise, or external disturbances. Closing a feedback loop between sensors and actuators addresses three practical requirements:
+Once the perception module estimates the state of the environment and the robot from sensors such as cameras and inertial measurement units (IMUs), the control module uses those estimates to compute actuator commands. Those commands drive the system safely and accurately to a target state. Poorly computed commands can make the robot oscillate violently around its target or diverge and collide with surrounding equipment. In real robotic systems, a controller performs three core tasks:
 
-- **Accurate trajectory tracking**: Open-loop drive easily overshoots the target or breaks into oscillation when inertia or friction varies. Feedback continuously compares measured state against the reference and corrects the actuator command.
-- **Disturbance rejection**: Slippery floors, wind gusts, and unmodeled payloads shift the physical dynamics away from the nominal model. Real-time feedback compensates for these unpredicted forces on the fly.
-- **Safe physical interaction**: Robots operating around fragile objects or human coworkers must regulate contact forces, not just geometric positions, so small calibration errors never turn into crushing impacts.
+- **Accurate position tracking**: Sending large currents without feedback causes joints to overshoot the target angle due to inertia, oscillate, or stop in the wrong place. The controller checks the error between measured position and target at every tick and adjusts commands for smooth convergence.
+- **Disturbance rejection**: On real hardware, unmodeled variations such as slippery floors, sudden wind gusts, and heavier-than-expected payloads occur constantly. Closing a feedback loop between sensors and actuators detects the resulting error and compensates immediately.
+- **Safe contact**: Robots sharing space with people or handling fragile objects must limit the contact forces applied to the environment as well as hit geometric positions accurately.
 
-Rather than touring all of classical and modern control theory, this chapter traces the working progression robotics engineers rely on in practice: from PID and state-space feedback (LQR) to constrained receding-horizon optimization (MPC), compliant interaction (impedance control), whole-body coordination, and formal stability guarantees (Lyapunov, adaptive, and robust control).
-
-The sections ahead assume basic familiarity with matrix algebra, eigenvalues, and ordinary differential equations.
+Formalizing these requirements and analyzing stability naturally brings matrix algebra, eigenvalues, and differential equations into play as the core language of control theory. Practical controller design starts with the simplest and still most widely used method in the field: PID control.
 
 ---
 
 ## 6.2 PID Control
 
-Proposed by Nicolas Minorsky in 1922 for automated ship steering, Proportional-Integral-Derivative (PID) control remains the workhorse of industrial motion control. Its three intuitive terms and modest tuning requirements also make it the standard starting point in control courses and joint-level servos.
+Minorsky formalized Proportional-Integral-Derivative (PID) control mathematically in 1922 while analyzing automatic ship steering. Over a century later, it remains a mainstay of industrial practice. Because its equations are intuitive and each term has a clear role, it is usually the first method taught in control theory.
 
 ### Basic Structure
 
-Define the tracking error `e(t) = r(t) - y(t)` as the difference between the target reference `r(t)` and the measured output `y(t)`. Intuitively, PID blends three complementary actions—a virtual spring pulling toward the target (`P`), a memory of persistent offset (`I`), and a damper resisting rapid error changes (`D`):
+At time `t`, define the error `e(t) = r(t) - y(t)` as the difference between the target reference `r(t)` and the measured output `y(t)`. A PID controller sums the current value, past accumulation, and future rate-of-change trend of this error to compute the control input `u(t)`:
 
 ```
 u(t) = Kp * e(t) + Ki * integral(e(τ)dτ, 0, t) + Kd * de(t)/dt
 ```
 
-Each term shapes the closed-loop response differently:
+Each term plays a distinct role, and raising or lowering its gain changes the system's response markedly:
 
-- **P (Proportional)**: scales the command linearly with the current error. Raising `Kp` speeds up the response, but pushing it too high invites overshoot and oscillation. On a plant without a free integrator, proportional control alone leaves a non-zero steady-state error under a step command—because the corrective input shrinks right alongside the error near the target. (Even when the plant contains an integrator so step-tracking error vanishes, constant loads like gravity still produce steady-state sag under pure P control.)
-
-- **I (Integral)**: accumulates past error over time to wipe out persistent steady-state offsets caused by constant disturbances such as gravity or Coulomb friction. The catch is **integrator wind-up**: if the actuator saturates while the error stays large, the integral keeps growing unchecked, causing massive overshoot once the system finally reaches the target. Real implementations always pair integral action with anti-windup clamping or back-calculation.
-
-- **D (Derivative)**: reacts to the rate of change of the error, acting like a mechanical damper or brake that trims the command when the system approaches the target too fast. Because numerical differentiation amplifies high-frequency sensor noise, raw D action can chatter violently on real hardware. In practice, the derivative term is passed through a low-pass filter—or omitted altogether in noisy loops, leaving a PI controller.
+- **P (Proportional)**: computes a control input proportional to the current error. Raising `Kp` speeds up the response, but pushing it too high invites overshoot and oscillation. On a plant without a free integrator (`1/s`), proportional control alone leaves a non-zero steady-state error under a step command, because the corrective input shrinks right alongside the error near the target. Even when a plant includes a free integrator, as when force integrates to velocity and position on a frictionless pure inertia, a step command only reaches zero steady-state error in the absence of steady loads. Constant disturbances such as gravity still leave the steady-state offset needed to counter them.
+- **I (Integral)**: adds an input proportional to the accumulated past error. Even a tiny persistent offset grows the integral over time and raises the control command. The I term is therefore essential for eliminating steady-state error, especially when lifting a robot arm against constant disturbances like gravity or static friction. The catch is **integrator wind-up**: if the actuator saturates while the error stays large, the integral keeps accumulating and causes massive overshoot once the system finally reaches the target. Real implementations always include **anti-windup** logic that freezes or backs out the integral whenever the output saturates.
+- **D (Derivative)**: provides braking proportional to the rate of change of the error. When the system approaches the target rapidly and the error shrinks quickly, the D term acts like a brake in the opposite direction to curb overshoot. However, differentiation amplifies high-frequency components, namely sensor noise. Because physical encoders and force sensors always carry noise, a low-pass filter precedes the D term in practice. When noise is severe, loops often drop the D term altogether to run PI control.
 
 ### Python Implementation
 
-A production-ready discrete-time PID loop differs from the textbook formula in three crucial ways: it uses trapezoidal integration for the I term, applies an exponential low-pass filter to the noisy D term, and backs out integral accumulation whenever the output hits actuator limits (anti-windup clamping). The class below demonstrates this on a simple 1-DOF damped mass:
+Translating the textbook equation directly into code immediately runs into discrete-time integration error, derivative noise amplification, and integrator wind-up. The `PIDController` class below implements trapezoidal integration, a low-pass filter on the D term, and clamping-based anti-windup, followed by an example driving a 1-DOF mass to target position `1.0` at `1 kHz`.
 
 ```python
 class PIDController:
@@ -118,7 +116,9 @@ for step in range(5000):
 
 ### Tuning Methods
 
-**Ziegler-Nichols method**: a classic heuristic for choosing baseline gains. Start with `Ki = 0` and `Kd = 0`, raise `Kp` until the system enters sustained marginal oscillation, and record both that critical gain `Ku` and the oscillation period `Tu`. Then compute the initial gains:
+Although a PID controller has a simple structure, its performance varies widely depending on how `Kp`, `Ki`, and `Kd` are chosen. Two tuning procedures are standard in practice.
+
+In the classical **Ziegler-Nichols method**, set `Ki = 0` and `Kd = 0` and raise `Kp` gradually until the system enters sustained, undamped oscillation. Measure the critical gain `Ku` and oscillation period `Tu` at that threshold, then substitute them into the gain formulas:
 
 ```
 PID:  Kp = 0.6 * Ku,  Ki = 2 * Kp / Tu,  Kd = Kp * Tu / 8
@@ -126,33 +126,31 @@ PI:   Kp = 0.45 * Ku,  Ki = 1.2 * Kp / Tu
 P:    Kp = 0.5 * Ku
 ```
 
-Ziegler-Nichols rules tend to yield aggressive responses with noticeable overshoot, so treat them as a starting point to refine against measured step responses.
+Because Ziegler-Nichols rules emphasize disturbance rejection, they produce aggressive responses with significant overshoot and should serve only as a starting point to refine against observed waveforms. Moreover, driving a physical robot arm into sustained oscillation carries a high risk of hardware damage, so practitioners more commonly follow an **empirical tuning** sequence:
 
-**Empirical tuning in practice**: when tuning directly on a plant (or preferably first in simulation), adjust one gain at a time:
+1. Start safely with `Ki` and `Kd` set to zero.
+2. Raise `Kp` gradually until the response is reasonably fast without sustained oscillation.
+3. If steady-state error persists near the target, add `Ki` slowly while verifying anti-windup behavior.
+4. If overshoot is large, add `Kd` incrementally while tuning the low-pass filter cutoff to prevent sensor-noise chatter.
 
-1. Zero out `Ki` and `Kd`.
-2. Increase `Kp` until the response is crisp without sustained ringing.
-3. If steady-state error persists, nudge `Ki` upward gradually while verifying anti-windup behavior.
-4. If overshoot or sluggish settling appears, add `Kd` carefully and check the derivative low-pass filter cutoff.
-
-Whenever a reliable dynamics model is available, dial in initial gains in simulation before running on physical actuators.
+Whenever a dynamics model is available, find a safe initial gain range in simulation first, then transfer to the physical robot for fine-tuning.
 
 ### Limits of PID
 
-Despite its ubiquity, PID hits structural limits on complex robots:
+Despite its convenience, PID has clear structural limits that push robotics engineers toward higher-dimensional controllers:
 
-- **Single-input, single-output (SISO) design**: Running independent PID loops on each joint of a 6-axis arm ignores dynamic coupling—accelerating the shoulder injects centrifugal and Coriolis disturbances directly into the elbow.
-- **Linearity around an operating point**: Because PID applies fixed linear gains to inherently nonlinear rigid-body dynamics, gains tuned for one pose can feel sluggish or oscillatory in another.
-- **No native constraint handling**: Torque limits, joint stops, and velocity caps sit outside the PID law, handled only after the fact through ad-hoc clamping.
-- **Purely reactive**: PID responds only to present, past, and instantaneous-rate errors; without model-based feedforward, fast trajectory tracking inevitably lags behind.
+- **Single-input, single-output (SISO) design**: Running independent PID loops on each joint degrades performance on dynamically coupled systems like a 6-axis arm. When joint 1 moves rapidly, centrifugal and Coriolis forces act directly as disturbances on joint 2.
+- **Linearity assumption**: PID is a linear controller, whereas rigid-body robot dynamics are nonlinear with configuration-dependent inertia. Gains tuned around one operating point respond differently when the arm extends fully or picks up a heavy object.
+- **No native constraint handling**: Physical constraints such as torque limits, joint range limits, and velocity caps cannot be embedded inside the PID law. They must be patched externally via output saturation or anti-windup.
+- **Reactive without prediction**: PID reacts only to present error, past accumulated error, and instantaneous rate of change without anticipating upcoming trajectory changes or dynamics. Fast, accurate trajectory tracking requires adding an inverse-dynamics feedforward term.
 
-When inter-joint coupling is mild—such as geared industrial servos running at moderate speeds—independent joint PID remains simple, fast, and effective. To coordinate coupled multi-DOF dynamics systematically, however, we move from scalar error loops to state-space models.
+In industrial manipulators with weak inter-joint coupling or high gear ratios that suppress dynamic coupling, PID variants remain widely used for joint servos. Moving to high-speed multi-axis control, or to strongly coupled systems such as an inverted pendulum or a legged robot, requires stepping beyond input-output loops. The controller needs a state-space representation that models the entire internal state simultaneously.
 
 ---
 
 ## 6.3 State-Space Representation
 
-Classical PID treats the plant as a single input-output channel, hiding internal dynamics. The state-space representation opens up that black box, packing every position, velocity, and internal variable into a state vector `x(t)` so multi-input, multi-output (MIMO) coupling can be modeled and controlled directly.
+Classical PID determines its input solely from the error between target and output. By contrast, the **state-space representation**, the starting point of modern control theory, bundles every key internal variable into a single vector and models their evolution directly.
 
 ### Basic Form
 
@@ -163,15 +161,15 @@ x_dot(t) = A * x(t) + B * u(t)    (state equation)
 y(t)     = C * x(t) + D * u(t)    (output equation)
 ```
 
-- `x(t)`: state vector (`n × 1`) — the minimal set of variables whose current values uniquely determine future evolution given future inputs.
-- `u(t)`: input vector (`m × 1`) — the actuator commands.
-- `y(t)`: output vector (`p × 1`) — the measured sensor signals.
-- `A`: system matrix (`n × n`) — governs the plant's natural, unforced dynamics.
-- `B`: input matrix (`n × m`) — maps actuator inputs into state rates of change.
-- `C`: output matrix (`p × n`) — maps internal states to sensor measurements.
-- `D`: feedthrough matrix (`p × m`) — captures any direct input-to-output coupling (zero in most physical mechanical systems).
+- `x(t)`: state vector (`n × 1`), the minimal set of internal variables needed to determine future system behavior.
+- `u(t)`: input vector (`m × 1`), control inputs such as motor torque or voltage.
+- `y(t)`: output vector (`p × 1`), values actually measured by sensors such as encoders or an IMU.
+- `A`: system matrix (`n × n`), governing how the state evolves on its own with no external input.
+- `B`: input matrix (`n × m`), representing how control inputs affect each state derivative.
+- `C`: output matrix (`p × n`), mapping internal states to measurable outputs.
+- `D`: feedthrough matrix (`p × m`), capturing direct, un-delayed transmission from input to output (zero in most physical systems with inertia).
 
-Consider a 1-DOF mass-spring-damper (`m * x_ddot + c * x_dot + k * x = F`). Choosing position `x1` and velocity `x2` as the state vector converts the second-order ODE into first-order state-space form:
+Consider a 1-DOF mass-spring-damper (`m * x_ddot + c * x_dot + k * x = F`). Choosing `x1 = position` and `x2 = velocity` as the state vector puts the state-space matrices into the form below. Here `m` is mass, `c` is the damping coefficient, `k` is the spring constant, and `F` is the external force. Mass `m` shares its symbol with the input dimension `m` above, so context distinguishes them:
 
 ```
 A = [[0, 1], [-k/m, -c/m]]
@@ -182,39 +180,36 @@ D = [[0]]
 
 ### Relationship to Transfer Functions
 
-Taking the Laplace transform links state-space matrices directly to the transfer function matrix `G(s) = C * (sI - A)^(-1) * B + D`. Transfer functions shine in SISO frequency-domain design, whereas state-space equations expose internal coupling naturally for multi-joint robots with many sensors and actuators. Which representation you choose depends on the system's structure and the analysis tools you need.
+Taking the Laplace transform links the state-space equations directly to the classical transfer function `G(s) = C * (sI - A)^(-1) * B + D`. Transfer functions are convenient when examining frequency response or stability margins in SISO systems. For MIMO robot control with multiple coupled inputs and outputs, however, the state-space representation is far more natural because the coupling appears directly in the matrix entries.
 
 ### Controllability
 
-Before designing a controller, ask a fundamental question: *do our actuators actually have enough authority to steer every state variable?* A system is **controllable** if an input signal exists to drive it from any initial state to any target state in finite time. We test this by checking the rank of the controllability matrix:
+Before designing a controller, a basic question is whether the available actuators can drive every state variable as desired. A system is **controllable** if a finite-time control input exists to move it from any initial state to any target state, which is tested by the rank of the controllability matrix:
 
 ```
 C_ctrl = [B, A*B, A^2*B, ..., A^(n-1)*B]
 ```
 
-If `rank(C_ctrl) = n`, every mode of the system can be steered by `u`. If `rank(C_ctrl) < n`, some subspace of the state cannot be reached by any control input. (In infinite-horizon LQR design, full controllability can actually be relaxed to **stabilizability**—meaning any uncontrollable modes must already decay on their own—paired with detectability through the state cost and a positive-definite input cost.)
+In an `n`-dimensional system, `rank(C_ctrl) = n` means complete controllability. If `rank(C_ctrl) < n`, there exists a subspace of states that no control input can reach, regardless of magnitude. In problems that only require stabilizing the system, such as infinite-horizon LQR, a solution still exists under the weaker condition of **stabilizability**, meaning any uncontrollable modes decay naturally on their own.
 
 ### Observability
 
-The dual question applies to sensing: *can we reconstruct the full internal state from our measurements alone?* A system is **observable** if the initial state `x(0)` can be uniquely inferred from future outputs `y(t)`. We test this with the observability matrix:
+The dual question applies to sensing. Often not every state variable can be measured directly, as when an encoder gives position without velocity or a sensor measures cart position without pendulum angle. If the initial state `x(0)` can still be uniquely inferred from the recorded output `y(t)`, the system is **observable**, tested via the observability matrix:
 
 ```
 O = [C; C*A; C*A^2; ...; C*A^(n-1)]
 ```
 
-Full rank (`rank(O) = n`) guarantees that a state observer or Kalman filter can reconstruct hidden states such as unmeasured velocities from position readings.
+Full rank (`rank(O) = n`) guarantees that a state estimator such as a Luenberger observer or Kalman filter converges to the true internal state.
 
 ### Why Move from PID to State-Space
 
-Driving each joint with an isolated PID loop ignores physical cross-coupling: even on a 2-DOF arm, swinging one link rapidly induces centrifugal and Coriolis torques on the other. An independent PID loop perceives that coupling purely as an unknown disturbance for its integral term to chase after the fact.
+Even on a 2-DOF robot arm, rotating one joint rapidly imposes centrifugal and Coriolis forces on the other. Independent joint PID loops treat this coupling purely as an unknown disturbance for the integral term to chase after the fact, causing sluggish or oscillatory responses. State-space methods write the entire system, including all joint positions and velocities, into a single model and compute the input vector `u` across every state simultaneously. LQR and MPC both operate within this framework.
 
-State-space methods model all joints and velocities inside one coupled system and compute coordinated actuator commands across every state simultaneously—setting the stage for optimal feedback (LQR) and predictive control (MPC) below.
-
-To make these matrices concrete, the script below linearizes a cart-pole (inverted pendulum) around its upright equilibrium `θ ≈ 0`, verifies full controllability and observability, and inspects the open-loop eigenvalues showing its natural instability:
+The script below linearizes a cart-pole (inverted pendulum) around its upright equilibrium `theta ≈ 0` and uses the `python-control` library to check controllability, observability, and open-loop eigenvalues:
 
 ```python
 import numpy as np
-from scipy import signal
 import control  # pip install control
 
 # Inverted pendulum state-space model
@@ -251,11 +246,13 @@ print(f"System poles: {eigenvalues}")
 # If there is a pole with positive real part → unstable system (the inverted pendulum is such a case)
 ```
 
+In the output, both `ctrb` and `obsv` have rank 4, satisfying controllability and observability. Yet one eigenvalue of the system matrix `A` has a positive real part because the open-loop pendulum falls as soon as it is released. LQR provides a systematic way to compute a state-feedback gain `K` that balances this unstable pendulum while trading off cart position error against actuator effort.
+
 ---
 
 ## 6.4 LQR (Linear-Quadratic Regulator)
 
-Where PID relies on manual gain tuning, the Linear-Quadratic Regulator (LQR) frames state feedback as an optimization problem: specify what matters—state accuracy versus actuator effort—and solve analytically for the globally optimal feedback matrix `K`.
+With state feedback `u(t) = -K * x(t)`, one option is **pole placement**: manually assigning the eigenvalues of the closed-loop matrix `(A - BK)` to compute `K`. Once the state exceeds about four variables, however, guessing where to place those poles for both fast response and low effort becomes impractical. LQR instead defines a quadratic cost function that weights state error alongside control input energy, then solves a Riccati equation to obtain the optimal feedback gain `K` automatically.
 
 ### Cost Function
 
@@ -268,7 +265,7 @@ J = integral_0^inf (x(t)^T * Q * x(t) + u(t)^T * R * u(t)) dt
 - `Q` (`n × n`, positive semi-definite): state-error penalty, encoding how strongly deviations of each state variable from zero are penalized.
 - `R` (`m × m`, positive definite): input-effort penalty, encoding how costly it is to expend actuator energy.
 
-Weighting `Q` more heavily drives the state to zero faster at the cost of larger actuator spikes; weighting `R` more heavily saves control effort with gentler, slower convergence.
+Weighting `Q` more heavily drives the state to zero faster at the cost of larger actuator spikes; weighting `R` more heavily saves control effort with gentler, slower convergence. Rather than guessing closed-loop pole locations, engineers adjust the relative ratio of `Q` and `R` to balance precision against energy savings.
 
 ### Tuning Q and R
 
@@ -296,7 +293,13 @@ Because the dynamics are linear and the cost is quadratic over an infinite horiz
 A^T * P + P * A - P * B * R^(-1) * B^T * P + Q = 0
 ```
 
-From `P`, the optimal gain is `K = R^(-1) * B^T * P`, yielding `u(t) = -K * x(t)`. Under standard stabilizability and detectability conditions, every eigenvalue of the closed-loop matrix `(A - BK)` is guaranteed to have a strictly negative real part—providing an automatic mathematical proof of stability.
+From `P`, the optimal gain and control law are determined as follows:
+
+Optimal state-feedback gain: `K = R^(-1) * B^T * P`
+
+Control law: `u(t) = -K * x(t)`
+
+In theory, suppose `(A, B)` is stabilizable, `(Q^(1/2), A)` is detectable, and `R` is positive definite. Then the ARE has a unique solution, and every eigenvalue of the closed-loop matrix `(A - BK)` has a strictly negative real part. That guarantees asymptotic stability mathematically.
 
 ### Python Implementation
 
@@ -366,17 +369,17 @@ print(f"Final pendulum angle: {np.degrees(x_hist[-1, 2]):.4f} deg")
 LQR solves unconstrained linear stabilization cleanly, yet four limitations push modern robots beyond it:
 
 - **Local linearity assumption**: Nonlinear systems must be linearized around an equilibrium or nominal trajectory; far from that point, performance degrades rapidly.
-- **No explicit constraints**: Torque ceilings, joint stops, and obstacle boundaries cannot be enforced inside standard LQR—if actuators saturate, both optimality and the stability guarantee break down.
-- **Full-state feedback required**: Computing `u = -Kx` assumes every state variable is either directly measured or reconstructed by an observer.
-- **Regulation, not native tracking**: Standard LQR drives the state to zero; tracking a moving reference trajectory requires reformulating the error dynamics or adding feedforward (as in time-varying LQR).
+- **No explicit constraints**: Torque ceilings, joint stops, and obstacle boundaries cannot be enforced inside standard LQR. If actuators saturate, both optimality and the stability guarantee break down.
+- **Full-state feedback required**: Computing `u = -Kx` requires every component of `x` at each tick. Unmeasured states must be reconstructed by an observer such as a Kalman filter, and combining LQR with a Kalman filter yields LQG.
+- **Regulation around the origin**: Standard LQR drives the state to zero; tracking a time-varying reference trajectory requires transforming into error coordinates or linearizing around the trajectory to extend it into tracking LQR.
 
-Overcoming those constraint and prediction limits is precisely why Model Predictive Control (MPC) became central to modern robotics.
+In particular, the inability to include physical constraints directly inside the control law is a major bottleneck in robotics. A legged robot must satisfy its ZMP constraint before stepping, and a manipulator must stay within torque limits. Enforcing these limits directly requires an optimization-based controller that treats constraints as first-class elements of the formulation: MPC.
 
 ---
 
 ## 6.5 MPC (Model Predictive Control)
 
-Model Predictive Control (MPC) bridges planning and feedback by solving a finite-horizon constrained optimization problem at every control tick. Think of driving down a winding road: you look ahead several seconds to plan a smooth path that stays inside the lane boundaries, execute only the steering command for the current instant, and re-plan from scratch as soon as you see where the car actually moved.
+**MPC** computes an optimal sequence of control inputs in real time over a finite future horizon starting from the current state at every control tick. Whereas LQR precomputes a closed-form infinite-horizon solution offline, MPC solves an optimization problem online. That lets inequality constraints such as torque limits and obstacle avoidance enter the problem formulation directly. This flexibility has made MPC a standard control method for legged robots, drones, and autonomous vehicles.
 
 ### Basic Concept
 
@@ -394,19 +397,19 @@ Because the entire optimization is re-solved at every cycle using fresh measurem
 
 MPC addresses each of the major blind spots in PID and standard LQR:
 
-- **Native constraint handling**: Torque limits, joint range limits, velocity bounds, friction cones, and obstacle avoidance enter directly as inequality constraints—unlike basic PID or LQR, which require add-ons such as saturation clamping, reference governors, or constrained-LQR extensions.
-- **Nonlinear models**: Nonlinear MPC (NMPC) embeds the full nonlinear rigid-body dynamics directly rather than relying on a single fixed linearization.
-- **Proactive lookahead**: Instead of reacting after error accumulates, MPC anticipates upcoming transitions—for instance, a legged robot shifting its center of mass *before* lifting a foot for the next step.
-- **Multi-objective trade-offs**: Competing priorities such as tracking accuracy, energy efficiency, and actuation smoothness coexist inside a single scalar objective alongside hard physical limits.
+- **Native constraint handling**: Torque limits, joint range limits, velocity bounds, friction cones, and obstacle avoidance enter directly as inequality constraints. Basic PID and LQR cannot represent these bounds directly and require workarounds such as output saturation clamping, reference governors, or constrained-LQR extensions.
+- **Nonlinear models**: Extending to Nonlinear MPC (NMPC) embeds the full nonlinear dynamics model directly in the prediction without linear approximation.
+- **Proactive lookahead**: Instead of reacting after error accumulates, MPC anticipates upcoming transitions, for instance a legged robot shifting its center of mass (CoM) *before* lifting a foot for the next step.
+- **Multi-objective trade-offs**: Competing priorities such as tracking accuracy and energy consumption combine as weighted terms in a single cost function, separated cleanly from hard safety and hardware constraints.
 
 ### Linear MPC vs Nonlinear MPC
 
 Depending on how the dynamics are modeled, MPC takes one of two forms:
 
-- **Linear MPC**: uses a linear discrete-time model (`x(k+1) = A*x(k) + B*u(k)`). Paired with a quadratic cost and linear constraints, the optimization becomes a convex Quadratic Program (QP)—every feasible problem has a unique global optimum, though actual solve time still depends on horizon length, sparsity, solver implementation, and hardware.
-- **Nonlinear MPC (NMPC)**: keeps the nonlinear dynamics directly. The resulting Nonlinear Program (NLP) is generally non-convex without a global-optimality guarantee. Toolchains such as CasADi paired with IPOPT—or specialized real-time solvers like acados, FORCESPRO, and SNOPT—provide automatic differentiation and fast numerical solutions.
+- **Linear MPC**: combines a linear discrete-time model (`x(k+1) = A*x(k) + B*u(k)`), a quadratic cost, and linear inequality constraints so that each tick solves a convex Quadratic Program (QP). Any feasible convex QP avoids local-minimum traps and yields a global optimum. Actual solve time still depends on problem size, matrix sparsity, solver implementation, and hardware.
+- **Nonlinear MPC**: keeps nonlinear dynamics or nonlinear obstacle constraints directly, turning the problem into a non-convex Nonlinear Program (NLP) that is harder to solve and yields local optima.
 
-In practice, choose Linear MPC when the dynamics are mildly nonlinear around a trajectory or when update rates must be very high; turn to NMPC when strong nonlinearities dominate and the control budget allows slightly slower updates.
+In practice, choose Linear MPC when the dynamics are mildly nonlinear around a trajectory or when update rates must be very high. Turn to NMPC when strong nonlinearities, such as flips or rapid attitude changes, dominate and the control rate allows more compute time.
 
 ### Real-Time Issues
 
@@ -414,20 +417,21 @@ The price of online optimization is compute time: every solve must finish inside
 
 Popular solvers for real-time deployment include:
 
-For Linear MPC (QPs):
-- **OSQP** (https://osqp.org/): operator-splitting ADMM solver tailored to sparse QPs; a common first choice for Linear MPC.
-- **qpOASES**: active-set solver with warm-starting, well suited to dense or small-to-medium QP sequences.
-- **ECOS/Clarabel**: interior-point solvers supporting second-order cone constraints (useful for exact 3D friction cones).
+For Linear MPC (QPs and SQP subproblems):
+- **OSQP** (https://osqp.org/): operator-splitting ADMM solver tailored to sparse QPs; widely used for Linear MPC.
+- **qpOASES**: active-set solver with warm-starting, well suited to solving sequences of similar QPs across consecutive ticks.
+- **ECOS/Clarabel**: interior-point solvers supporting second-order cone programming (SOCP) constraints (such as exact 3D friction cones) alongside linear and quadratic constraints.
 
 For Nonlinear MPC (NLPs):
-- **CasADi** + **IPOPT**: flexible symbolic automatic differentiation coupled to a general-purpose interior-point NLP solver.
-- **acados** (https://docs.acados.org/): builds on CasADi models but generates tailored C code for real-time embedded execution.
+- **CasADi** + **IPOPT**: standard research and prototyping toolchain combining automatic differentiation (AD) for Jacobians and Hessians with a general-purpose interior-point NLP solver.
+- **acados** (https://docs.acados.org/): builds on CasADi models and generates tailored C code for real-time embedded execution.
+- **FORCESPRO, SNOPT**: high-performance commercial solvers also used in industrial and autonomous-driving production systems.
 
-As a back-of-the-envelope bound, a synchronous solve taking `5 ms` caps the loop at `200 Hz` before accounting for preprocessing, IPC overhead, and OS jitter—which is why asynchronous execution or a separate inner loop is standard on dynamic hardware.
+A synchronous solve taking `5 ms` caps the loop at `200 Hz` on paper. In practice, the time budget must also absorb sensor preprocessing, communication latency, and OS jitter. Overall timing design changes depending on whether the stack uses asynchronous solves or a separate inner loop.
 
 ### Linear MPC Python Example
 
-To solve Linear MPC with OSQP, we transcribe the `N`-step horizon into a single sparse QP over the stacked decision vector `z = [x(0), ..., x(N), u(0), ..., u(N-1)]`. Dynamics enter as block-banded equality constraints, state and force limits become box bounds, and only the first optimal input `u(0)` is returned:
+To implement Linear MPC in code, the entire prediction horizon is assembled into a single sparse QP matrix. First, stack all states `[x(0), ..., x(N)]` and inputs `[u(0), ..., u(N-1)]` into the decision vector `z`. The dynamics `x(k+1) = Ax(k) + Bu(k)` then become sparse equality constraints (`A_eq * z = l_eq`), while state and input limits become simple box bounds (`A_ineq`). The example below assembles this QP for a 1-axis double integrator with a 2D state (position, velocity) and a 1D acceleration input, then solves it with `osqp` to extract the first optimal input and predicted trajectory:
 
 ```python
 import numpy as np
@@ -465,8 +469,7 @@ def linear_mpc(A, B, Q, R, Q_f, x0, N, x_min, x_max, u_min, u_max):
     # x(k+1) = A*x(k) + B*u(k)
     # → A*x(k) + B*u(k) - x(k+1) = 0
     Ax_eq = sparse.kron(sparse.eye(N + 1), -sparse.eye(n), format='lil')  # format that allows slice assignment
-    Au_shift = sparse.kron(sparse.eye(N, N + 1, 1), sparse.eye(n))
-    # Fix: add A in the lower-left block
+    # Fill A into the sub-diagonal blocks
     for i in range(N):
         row_start = (i + 1) * n
         col_start = i * n
@@ -509,13 +512,13 @@ def linear_mpc(A, B, Q, R, Q_f, x0, N, x_min, x_max, u_min, u_max):
         print(f"MPC solve failed: {result.info.status}")
         return None, None
 
-    # Return only the first input
+    # Return the first input u(0) and predicted state trajectory
     u_opt = result.x[(N + 1) * n:(N + 1) * n + m]
     x_pred = result.x[:(N + 1) * n].reshape(N + 1, n)
     return u_opt, x_pred
 
 
-# Usage example: 2D double integrator
+# Usage example: 1-axis double integrator (2D state: position, velocity)
 dt = 0.1
 A_d = np.array([[1, dt], [0, 1]])   # Discrete time
 B_d = np.array([[0.5 * dt**2], [dt]])
@@ -530,7 +533,7 @@ N_horizon = 20
 
 x_min_val = np.array([-10.0, -5.0])
 x_max_val = np.array([10.0, 5.0])
-u_min_val = np.array([-1.0])   # Force limit
+u_min_val = np.array([-1.0])   # Acceleration limit
 u_max_val = np.array([1.0])
 
 u_opt, x_pred = linear_mpc(
@@ -546,46 +549,48 @@ print(f"Predicted trajectory (position): {x_pred[:5, 0]}")
 
 ### Industry Cases
 
-- **Boston Dynamics Atlas**: according to Boston Dynamics' published technical descriptions, MPC sits at the core of Atlas's dynamic behaviors. For whole-body manipulation tasks such as picking up and throwing heavy objects, the predictive model coupled whole-body joint kinematics, link momenta, and object interaction forces directly.
+- **Boston Dynamics Atlas**: According to Boston Dynamics' published technical blog post "Picking Up Momentum" (January 2023, https://bostondynamics.com/blog/picking-up-momentum/), MPC sits at the core of the Atlas control architecture. For demanding tasks such as picking up a heavy tool bag, jumping onto a scaffold, and throwing it, the controller integrated whole-body joint motion and link momenta directly inside the MPC model. It also included object interaction forces to generate trajectories in real time.
+
+PID, LQR, and MPC focus primarily on driving states such as position or velocity to target values. When a robot makes physical contact with a rigid desk, a person, or a fragile object and exchanges forces, insisting purely on position puts excessive impact forces on the object or the robot itself. Handling physical contact smoothly requires impedance and admittance control, which regulate the relationship between force and motion together.
 
 ---
 
 ## 6.6 Impedance/Admittance Control
 
-PID, LQR, and basic MPC all focus primarily on moving a robot to a target pose in free space. The moment a robot pushes against a rigid table, wipes a surface, or inserts a peg, pure position control turns hazardous—making it necessary to regulate the mechanical interaction itself.
+When a robot moves through free space, tracking position accurately is enough. The moment its end-effector touches a rigid surface, physical interaction with the environment governs whether the task succeeds.
 
 ### Position Control vs Force Control vs Impedance Control
 
 Physical interaction highlights a sharp contrast among three control paradigms:
 
-- **Position Control**: drives tracking error to zero. That works well in free space or against soft materials, but against a stiff surface any tiny calibration offset explodes into huge forces (`F = k_env * Δx`). If a robot reaches for a cup on a table whose height is off by even `1 mm`, a stiff position loop blindly tries to crush through the surface.
-- **Force Control**: regulates a desired contact force directly, which is essential for polishing, grinding, or precision assembly. In free space with zero reaction force, however, pure force control accelerates uncontrollably, and on contact it remains sensitive to force-sensor noise.
-- **Impedance Control**: rather than choosing position *or* force in isolation, impedance control shapes the dynamic *relationship* between them—making the robot behave like a programmable virtual spring-damper. In free space it tracks the desired pose smoothly; on contact, force rises gently in proportion to deflection rather than spiking.
+- **Position Control**: drives tracking error to zero. That works well in free space or against soft materials, but against a stiff surface any tiny position error explodes into large contact forces (`(environment stiffness) × (position error)`). Suppose a robot reaches for a cup on a table whose modeled height is off by just `1 mm`. Pure position control pushes hard toward that target `1 mm` below the surface and produces a huge impact force.
+- **Force Control**: regulates a desired contact force instead of position, which is essential for polishing or assembly tasks. In free space with zero reaction force, however, pure force control accelerates uncontrollably, and on contact it remains sensitive to force-sensor noise.
+- **Impedance Control**: rather than insisting on position or force alone, impedance control shapes the dynamic relationship between position deviation and force so the robot behaves like a programmable virtual spring-damper. In free space it tracks the desired pose like a position controller; on contact, force yields gently in proportion to deflection instead of resisting rigidly.
 
 ### Virtual Spring-Damper Model
 
-Impedance control commands actuator forces so the end-effector obeys a target mass-spring-damper relation around the desired trajectory `(x_d, x_dot_d, x_ddot_d)`:
+In impedance control, formulated by Hogan (1985), the robot end-effector is designed to follow a user-specified virtual mass-spring-damper relation:
 
 ```
 F = M_d * (x_ddot_d - x_ddot) + D_d * (x_dot_d - x_dot) + K_d * (x_d - x)
 ```
 
-Because shaping virtual inertia `M_d` cleanly requires noisy acceleration feedback or force sensing, practical implementations often drop the inertia term and run pure stiffness-damping impedance:
+Because acceleration feedback and virtual inertia `M_d` are difficult to match cleanly in practice, implementations often omit the inertia term and use the spring-damper form:
 
 ```
 F = K_d * (x_d - x) + D_d * (x_dot_d - x_dot)
 ```
 
-- `K_d`: virtual stiffness—higher values tighten free-space tracking at the cost of stiffer contact forces.
-- `D_d`: virtual damping—absorbs kinetic energy to prevent ringing on impact.
-- `M_d`: virtual inertia—shapes apparent mass during fast impacts, though often omitted unless force/acceleration feedback is clean.
+- `K_d`: virtual stiffness. Raising this value tightens position tracking at the cost of larger contact forces on impact.
+- `D_d`: virtual damping. This viscous term opposes velocity and suppresses oscillation.
+- `M_d`: virtual inertia. Altering the robot's apparent mass requires accurate inverse-dynamics compensation; omitting this term leaves the robot's physical inertia unchanged.
 
-Tuning `K_d` and `D_d` directly tailors the robot's mechanical personality to the task:
-- Grasping a fragile glass: low `K_d` for gentle contact, higher `D_d` for well-damped settling.
-- Tightening a bolt: high `K_d` for crisp alignment.
-- Physical human-robot collaboration: very low `K_d` so accidental bumps remain harmless.
+Thus, adjusting `K_d` and `D_d` alone changes how the same robot handles very different tasks:
+- Grasping a fragile glass: low `K_d` for gentle contact, appropriate `D_d` to damp oscillation.
+- Tightening a bolt: high `K_d` so the tool engages firmly and accurately.
+- Physical human-robot collaboration: very low `K_d` for compliance so brushing against a person causes no injury.
 
-The script below simulates a 1-DOF impedance-controlled robot commanded to reach `0.15 m` while an unmodeled stiff wall (`10,000 N/m`) sits in the way at `0.10 m`—showing how virtual compliance settles calmly against the wall instead of generating a `500 N` impact spike:
+Suppose a 1-DOF robot targets `0.15 m` while a stiff wall (`k = 10,000 N/m`) sits at `0.10 m`. The simulation below shows how impedance control avoids excessive force and stabilizes smoothly in front of the wall:
 
 ```python
 import numpy as np
@@ -646,65 +651,67 @@ for step in range(10000):
     contact_forces.append(-f_env)
 
 # Result: position stabilizes near wall_position
-# Without crushing the wall, pushing with an appropriate contact force
+# At steady state 500*(0.15-x) = 10000*(x-0.10), so x ≈ 0.1024 m, contact force ≈ 24 N
 print(f"Final position: {positions[-1]:.4f} m (wall: {wall_position} m)")
 print(f"Final contact force: {contact_forces[-1]:.2f} N")
-# Pure position control would have hit the wall with 10000 N/m * 0.05 m = 500 N
+# Pure position control pushing to target_position (0.15 m) would have hit the wall with 10000 N/m * 0.05 m = 500 N
 ```
+
+As the simulation shows, pure position control would have pushed into the wall with 500 N of force. Impedance control (`k_d = 500 N/m`) instead stops slightly inside the wall surface at `0.1024 m` and keeps the contact force around 24 N.
 
 ### Admittance Control
 
-Impedance and admittance control are causal duals of each other: impedance takes motion deviation in and outputs a force (`position → force`), whereas **admittance control** measures external contact force and outputs a modified position or velocity reference (`force → position`):
+A close counterpart in practice with the opposite signal flow is **admittance control**. Whereas impedance control takes a position deviation and outputs a force or joint torque command, admittance control measures external contact force with a force sensor, feeds it through a virtual impedance model, and outputs a modified position or velocity command:
 
 ```
 x_d_new = x_d + (1 / K_d) * F_ext      # stiffness term: force -> position offset
 x_dot_d = (1 / D_d) * F_ext             # damping term: force -> desired velocity (not the force derivative)
 ```
 
-In practice, an external wrist force/torque (F/T) sensor reads `F_ext`, integrates or scales it through the virtual compliance law to shift `x_d`, and hands the compliant target to an existing inner position controller.
+Why distinguish the two? Most commercial industrial arms ship with a tightly closed inner high-stiffness position loop and expose only position or velocity interfaces rather than torque commands. On such robots, mounting a wrist force/torque (F/T) sensor to measure `F_ext` and shifting the target position accordingly via admittance control is the practical solution. By contrast, torque-controlled research manipulators such as the Franka Emika Panda accept external joint-torque commands directly. They can therefore run impedance control directly without a wrist force sensor, or with joint-torque sensors alone.
 
-This explains the hardware split seen across robotics: commercial industrial arms ship with locked, high-precision inner position servos and rarely expose raw joint-torque commands, making admittance control via a wrist F/T sensor the practical choice. Torque-controlled research manipulators (such as the Franka Emika Panda), by contrast, implement impedance control directly in torque space.
+So far, the focus has been on controlling the single end-effector of a robot arm. A 30-DOF humanoid or quadruped, however, must balance on its feet while opening a door with its hand. Coordinating multiple objectives and multi-contact constraints across the entire body requires whole-body control.
 
 ---
 
 ## 6.7 Advanced: Whole-Body Control
 
-Humanoids and quadrupeds pack dozens of actuated joints onto an unbolted floating base (Ch. 5, §5.8), juggling multiple foot and hand contacts while staying balanced. Running independent joint PID loops on such a machine breaks down immediately—coordinating balance, manipulation, and contact constraints demands whole-body control (WBC).
+Humanoids and quadrupeds have dozens of joints and must manage multiple contact points with the ground and objects through their feet and hands while keeping their center of mass balanced. Independent joint PID loops cannot satisfy these complex physical constraints and balance requirements. Robots therefore treat the entire body as a single system and compute all joint torques together via **whole-body control (WBC)**.
 
 ### Task-Space vs Joint-Space
 
-Whole-body controllers work natively in task space rather than joint space:
+Understanding whole-body control starts with the difference between the coordinate spaces in which control is specified:
 
-- **Joint-space control**: regulates joint angles `q` directly. Simple when targets are defined per joint, but achieving Cartesian goals (hand poses, center-of-mass trajectories) requires solving inverse kinematics upstream first.
-- **Task-space control**: regulates task coordinates directly (end-effector pose, CoM position, torso orientation), letting the controller handle the mapping to joint torques internally using the robot's Jacobian and inertia matrix.
+- **Joint-space control**: regulates joint angles `q` directly. The structure is simple. Yet achieving task goals such as moving a fingertip above a cup or shifting the center of mass over the left foot requires solving inverse kinematics (IK) upstream to obtain a joint trajectory first.
+- **Task-space control**: defines targets and errors directly in task coordinates such as Cartesian end-effector pose or center-of-mass position. The goal is intuitive to specify, and the controller internally maps it into joint torques using the robot's dynamics and Jacobian.
 
 ### Operational Space Control (Khatib, 1987)
 
-Khatib's Operational Space Framework provides the analytical bridge from joint torques to task-space behavior by projecting the manipulator equation directly into task coordinates.
-
-Starting from the joint-space dynamics with external contact forces `F_ext`:
+The theoretical foundation for task-space control comes from Khatib's Operational Space Framework. Adding external end-effector forces `F_ext` to the joint-space dynamics derived in Ch. 5 gives:
 
 ```
 M(q) * q_ddot + C(q, q_dot) * q_dot + g(q) = tau + J^T * F_ext
 ```
 
-Projecting through the task Jacobian `J` rewrites the motion directly in Cartesian task coordinates `x`:
+Here `M(q)`, `C(q, q_dot)`, `g(q)`, and `tau` are the inertia matrix, Coriolis/centrifugal matrix, gravity torque, and joint torque from Ch. 5 §5.3. Although `C(q, q_dot)` shares a symbol with the state-space output matrix `C` in §6.3, the two matrices are completely unrelated. `J` is the end-effector Jacobian, and `F_ext` is the external force applied at the end-effector.
+
+Projecting this equation through the Jacobian `J` into task-space coordinates `x` yields task-space dynamics with the same structure:
 
 ```
 Lambda(q) * x_ddot + mu(q, q_dot) * x_dot + p(q) = F + F_ext
 ```
 
-Here `Lambda = (J * M^(-1) * J^T)^(-1)` represents the apparent **task-space inertia matrix** felt at the end-effector. Commanding the joint torques:
+Here `Lambda = (J * M^(-1) * J^T)^(-1)` is the **operational space inertia matrix** felt at the end-effector. To realize a desired task-space acceleration `x_ddot_d`, joint torques are computed in inverse-dynamics form as:
 
 ```
 tau = J^T * Lambda * (x_ddot_d - J_dot * q_dot) + C * q_dot + g(q)
 ```
 
-realizes any desired task-space acceleration `x_ddot_d`—and plugging an impedance law into `x_ddot_d` yields compliant Cartesian impedance control across a multi-link arm.
+Setting `x_ddot_d` with the impedance law from §6.6 makes the end-effector behave in task space as a virtual spring-damper with the chosen stiffness and damping.
 
 ### QP-Based Whole-Body Control
 
-Modern legged and humanoid robots extend operational space control into a Quadratic Program (QP) solved at every tick (often `500–1000 Hz`). Why a QP? Because unlike unconstrained operational space control, a QP enforces the full floating-base dynamics, joint torque limits, and unilateral contact constraints simultaneously while juggling competing task objectives:
+When the degrees of freedom match without inequality constraints, Khatib's equation gives a closed-form solution directly. On legged robots with torque limits, non-slip friction bounds on the feet, and multiple simultaneous tasks, however, analytical inversion alone is insufficient. Modern WBC therefore solves a QP at every control tick, typically `500 Hz–1 kHz`. That optimization finds the optimal joint accelerations, contact forces, and torques that satisfy all constraints together:
 
 ```
 minimize    || J_task * q_ddot + J_task_dot * q_dot - x_ddot_d ||^2  (task tracking)
@@ -713,16 +720,16 @@ subject to  M(q)*q_ddot + h(q,q_dot) = S^T*tau + J_c^T*F_c  (dynamics)
             tau_min ≤ tau ≤ tau_max               (torque limits)
 ```
 
-Here `J_task` is the task Jacobian, `J_c` is the contact Jacobian, `F_c` denotes the ground contact forces, and `S` is the actuator selection matrix zeroing out the unactuated floating-base DOFs.
+Here `J_task` is the task Jacobian for the tracked target (hand position, CoM, etc.), and `J_c` is the contact Jacobian. `F_c` denotes the contact forces at each contact point, while `S` is the actuator selection matrix selecting actuated joints and zeroing out unactuated floating-base DOFs.
 
-**Multi-task priority**: Real robots constantly face conflicting demands—"reach the doorknob with the right hand," "keep the CoM balanced," and "stay clear of joint limits." A typical strict priority ladder orders them as:
+**Multi-task priority**: During walking, tasks such as reaching with the right hand, keeping the torso balanced, and staying clear of joint limits often conflict. Controllers therefore enforce a clear hierarchy aligned with physical safety:
 
 1. Highest priority: physical contact constraints (stance feet must not slip or lift) and joint limits.
-2. High priority: balance and CoM / centroidal momentum regulation.
+2. High priority: balance (CoM and upper-body posture regulation).
 3. Medium priority: end-effector trajectory tracking.
-4. Low priority: nominal posture regularization in the remaining null space.
+4. Low priority: null-space regularization keeping elbows and torso in a natural nominal posture using remaining DOFs.
 
-Strict priorities can be enforced via null-space projections or sequential **hierarchical QPs** solved top-down; alternatively, **soft priorities** stack all objectives into a single weighted QP for faster, simpler execution.
+Strict priorities can be enforced via null-space projections or sequential hierarchical QPs solved top-down; alternatively, soft priorities combine all objectives into a single weighted QP for simpler implementation and faster solves.
 
 ### Contact-Consistent Control
 
@@ -730,9 +737,9 @@ For a legged robot's stance feet to push reliably without slipping or tipping, t
 
 - **Unilateral contact**: feet can push into the ground, never pull (`F_z >= 0`).
 - **Friction cone**: tangential shear cannot exceed normal force scaled by friction (`sqrt(F_x^2 + F_y^2) <= mu * F_z`).
-- **ZMP/CoP constraint**: the center of pressure must stay inside the foot's support polygon to avoid rolling onto an edge.
+- **ZMP/Center of Pressure (CoP) constraint**: the center of pressure must stay inside the foot's support polygon to avoid rolling onto an edge.
 
-Because the Euclidean friction cone is a quadratic second-order cone rather than linear, QP-based WBC typically approximates the circular cone with an inscribed `n`-sided polyhedron (`n_edges = 8` below), turning it into simple linear inequalities `A_cone * F <= 0`:
+Because the Euclidean friction cone `sqrt(F_x^2 + F_y^2) <= mu * F_z` is a quadratic second-order cone rather than linear, standard QP solvers cannot handle it directly. In practice, WBC approximates the cone with a 4- or 8-sided polyhedron (`n_edges = 8` below) to express it as linear inequalities `A_cone * F <= 0`. The function below builds that linearized constraint matrix for friction coefficient `mu`:
 
 ```python
 import numpy as np
@@ -760,55 +767,59 @@ print(f"Friction cone constraint matrix shape: {A_friction.shape}")
 # (9, 3) → 9 linear inequalities approximate the 3D friction cone
 ```
 
+Combining those 8 tangential inequalities and 1 normal-force inequality into a single `(9, 3)` matrix allows any QP solver to compute non-slipping contact forces in real time.
+
+Even when PID, LQR, MPC, impedance control, and WBC generate the right motions and contact forces, engineers still need a mathematical guarantee that the closed loop will never diverge before powering on hardware. Stability analysis and uncertainty handling provide that final safeguard.
+
 ---
 
 ## 6.8 Advanced: Lyapunov Stability and Adaptive Control
 
-Watching a controller succeed across ten simulation runs is encouraging, yet it offers no mathematical guarantee that the next initial condition won't blow up. Lyapunov theory supplies that missing guarantee—proving stability for nonlinear systems without having to solve their differential equations in closed form.
+Succeeding across a handful of simulated initial conditions does not guarantee the robot will stay upright under untested states or disturbances. **Lyapunov stability theory** provides the formal tools to prove closed-loop stability rigorously, especially for nonlinear systems.
 
 ### Lyapunov Stability
 
-The intuition comes directly from physical energy: if a damped pendulum starts with positive energy and loses energy continuously whenever it moves, it must eventually settle at the bottom equilibrium.
-
-Formally, consider an autonomous nonlinear system `x_dot = f(x)` with equilibrium at the origin (`f(0) = 0`). Under **Lyapunov's direct method**, the origin is stable if you can construct a scalar function `V(x)` ("generalized energy") satisfying three conditions:
+Consider an autonomous nonlinear system `x_dot = f(x)` with an equilibrium at the origin (`f(0) = 0`). Proposed by Lyapunov in 1892, **Lyapunov's direct method** determines stability without solving the differential equations directly by constructing a scalar "virtual energy" function `V(x)`. The origin is Lyapunov stable if `V(x)` satisfies three conditions:
 
 1. `V(0) = 0`
 2. `V(x) > 0` for all `x != 0` (positive definite)
-3. `V_dot(x) = dV/dx * f(x) <= 0` (non-increasing along system trajectories)
+3. `V_dot(x) = dV/dx * f(x) <= 0` (non-increasing over time)
 
-If `V_dot(x) < 0` strictly away from the origin, the equilibrium is **asymptotically stable**—every trajectory in its basin actually converges to zero over time.
+Going a step further, if `V_dot(x) < 0` strictly for all `x != 0`, the equilibrium is **asymptotically stable**: every trajectory starting near the equilibrium converges to the origin over time.
 
-The hard part is discovering `V(x)`, since no universal recipe exists for arbitrary nonlinear systems. Fortunately, physical structure often hands you a candidate: total mechanical energy (kinetic plus potential) works naturally for mechanical manipulators, while quadratic forms `V(x) = x^T * P * x` (using the Riccati solution `P`) serve as exact Lyapunov functions proving closed-loop LQR stability.
+The physical intuition comes from mechanical energy: if a system has non-negative energy that only dissipates over time due to friction or damping, it must eventually settle at its lowest-energy equilibrium. Because no universal formula generates `V(x)` for arbitrary systems, engineers choose candidates case by case. Total mechanical energy (kinetic plus potential) works naturally as a first candidate for mechanical systems. Likewise, for the closed-loop LQR system in §6.4, the quadratic form `V(x) = x^T * P * x` built from the ARE solution `P` proves stability.
 
 ### Adaptive Control
 
-Even a well-proven model-based controller degrades when physical parameters are unknown or shift mid-task—such as picking up an unweighed payload or encountering changing joint friction. **Adaptive control** handles structured uncertainty by pairing feedback control with an online parameter estimator running simultaneously.
+When a robot arm lifts a box of unknown weight or joint reducer friction drifts with temperature and wear, fixed dynamics parameters limit tracking precision. **Adaptive control** embeds an online parameter estimator inside the controller so unknown parameters are estimated and compensated simultaneously while the robot moves.
 
-Crucially, rigid-body manipulator dynamics are linear in the unknown inertial parameters `theta` (link masses, moments of inertia, friction coefficients), allowing us to factor out a known kinematic **regressor matrix** `Y`:
+Rigid-body manipulator dynamics are linear in the unknown inertial and friction parameters `theta` (link masses, moments of inertia, friction coefficients), allowing a known kinematic **regressor matrix** `Y` to be factored out:
 
 ```
 M(q)*q_ddot + C(q,q_dot)*q_dot + g(q) = Y(q, q_dot, q_ddot) * theta
 ```
 
-Using a sliding tracking variable `s`, the adaptive control law updates the parameter estimate `theta_hat` continuously from tracking errors:
+A classic adaptive control law using this form (Slotine–Li, 1987) is:
 
 ```
 tau = Y * theta_hat - K_d * s
 theta_hat_dot = -Gamma * Y^T * s
 ```
 
-where `Gamma` is a positive-definite adaptation gain matrix. Analyzing the composite Lyapunov candidate `V = 0.5*s^T*M*s + 0.5*theta_tilde^T*Gamma^(-1)*theta_tilde` establishes `V_dot <= 0`, proving that tracking error converges to zero—even though `theta_hat` itself need not converge to the true physical `theta` unless the trajectory sufficiently excites every parameter.
+Here `s = q̃_dot + Λ*q̃` (`q̃ = q - q_d`) is a sliding tracking variable combining position and velocity errors. `theta_hat` is the current parameter estimate, and `Gamma` is a positive-definite adaptation gain matrix regulating the estimation rate. In the original Slotine–Li (1987) formulation, `Y` is evaluated using a reference velocity `q_dot_r = q_dot_d - Λ*q̃` and its time derivative instead of noisy measured acceleration `q_ddot`. This avoids measuring joint accelerations directly on hardware.
+
+Choosing the composite Lyapunov candidate `V = 0.5*s^T*M*s + 0.5*theta_tilde^T*Gamma^(-1)*theta_tilde` and using the skew-symmetry property (`M_dot - 2C`) establishes `V_dot <= 0`, proving that tracking error `q̃` converges to zero. However, zero tracking error does not guarantee that `theta_hat` converges to the true physical parameters `theta`; accurate parameter identification requires the reference trajectory to satisfy **persistent excitation**, containing sufficiently rich frequencies and motion.
 
 ### Robust Control
 
-When parameters are uncertain but lie within known bounded intervals, **robust control** designs a fixed controller guaranteed to hold across the worst-case mismatch without online parameter estimation:
+Unlike adaptive control, which estimates parameters online, **robust control** designs a fixed controller able to withstand worst-case uncertainties and disturbances whenever their upper **bounds** are known in advance:
 
-- **H-infinity control**: minimizes worst-case disturbance amplification by bounding the induced `L2` gain from disturbance energy to tracking error energy below a prescribed level $\gamma$. (Note that this bounds the *energy ratio* rather than absolute error—if disturbance energy grows, error scales proportionally—and solving the underlying Riccati inequalities or LMIs often yields conservative gains.)
-- **Sliding Mode Control**: forces the system state onto a chosen lower-dimensional "sliding surface" in finite time and holds it there with discontinuous switching feedback. Highly insensitive to bounded disturbances and model error, its classic drawback is high-frequency **chattering** that wears actuators—typically softened using a smooth boundary layer or higher-order sliding modes.
+- **H-infinity control**: limits worst-case performance degradation by bounding the induced `L2` gain from disturbance energy to control error energy below a set level $\gamma$. This bounds the amplification ratio rather than absolute error: if disturbance energy increases, the error bound scales proportionally. Solving the underlying Riccati inequalities or linear matrix inequalities (LMIs) defends against worst-case disturbances, which can make nominal responses somewhat conservative.
+- **Sliding Mode Control (SMC)**: drives the system state onto a predefined sliding surface in finite time and slides it along that surface to the origin. While highly robust to model uncertainty and disturbances, high-frequency sign switching near the surface causes **chattering** that stresses actuators, typically mitigated in practice with a smooth boundary layer or higher-order sliding modes.
 
 ### When to Use, When Not to Use
 
-Choosing among LQR, MPC, adaptive, and robust control comes down to how well you know the plant and what guarantees the application demands:
+Selection criteria across controllers based on model accuracy and operating requirements are summarized below:
 
 | Situation | Recommended | Not recommended |
 |------|------|--------|
@@ -818,7 +829,7 @@ Choosing among LQR, MPC, adaptive, and robust control comes down to how well you
 | Safety certification required | Lyapunov-based proofs | "It worked in simulation so OK" |
 | Rapid prototyping | PID + feedforward | H-infinity from the start |
 
-In short, pick adaptive or sliding-mode schemes according to the structure of your uncertainty and actuation hardware. Whenever safety or formal guarantees matter, back up empirical simulation tests with a Lyapunov argument: while functional safety standards mandate hazard analysis, safety integrity levels, and structured verification and validation rather than a single mathematical proof method, Lyapunov certificates provide strong analytical evidence for that safety case.
+Choosing among adaptive control, sliding mode, MPC, and PID depends on the structure of model uncertainty and the level of mathematical guarantee the task requires. In safety-certified systems such as collaborative robots working near people or autonomous vehicles, listing successful simulation runs is not enough; rigorous analysis such as Lyapunov stability proofs must back up the design. Functional safety standards mandate hazard analysis, safety integrity levels, and verification and validation (V&V) evidence rather than a single proof technique. Formal stability results therefore serve as core supporting evidence in the overall safety case.
 
 ---
 
@@ -830,47 +841,49 @@ In short, pick adaptive or sliding-mode schemes according to the structure of yo
 
 > **Steve Brunton, "Control Bootcamp" (YouTube)**
 > https://www.youtube.com/playlist?list=PLMrJAkhIeNNR20Mz-VpzgfQs5zrYi085m
-> Explains state-space, controllability, observability, and LQR in videos of roughly 15 minutes each. Useful for orienting the concepts before following a textbook derivation.
+> Explains state-space, controllability, observability, and LQR in videos of 5–30 minutes each. Useful for building intuition before reading textbook derivations.
 
 > **Slotine & Li, "Applied Nonlinear Control"**
-> A textbook on nonlinear control, Lyapunov stability, and adaptive control. It extends the material in Section 6.8 and is currently out of print.
+> A textbook covering nonlinear control, Lyapunov stability, and adaptive control. Useful for going deeper into the material in §6.8.
 
 > **Russ Tedrake, "Underactuated Robotics" (MIT OCW)**
 > https://underactuated.csail.mit.edu/
-> Free online textbook and lectures. Goes deep on MPC, trajectory optimization, and the connection between control and planning. Also the theoretical background of the Drake library.
+> Free online textbook and lectures. Covers MPC, trajectory optimization, and the connection between control and planning. Also the theoretical background of the Drake library.
 
 > **python-control library**
 > https://python-control.readthedocs.io/
-> A Python library for analyzing and designing control systems. The Python alternative to MATLAB's Control System Toolbox. Supports Bode plots, root locus, and state-space analysis.
+> A Python library for analyzing and designing control systems, similar in functionality to MATLAB's Control System Toolbox. Supports Bode plots, root locus, and state-space analysis.
 
 > **CasADi**
 > https://web.casadi.org/
-> A widely used framework connecting automatic differentiation to NLP solvers such as IPOPT and SNOPT. It offers Python, MATLAB, and C++ interfaces.
+> A framework connecting automatic differentiation to NLP solvers such as IPOPT and SNOPT. Offers Python, MATLAB, and C++ interfaces.
 
 > **OSQP (Operator Splitting Quadratic Program)**
 > https://osqp.org/
-> A QP solver for Linear MPC. Fast, robust, and capable of code generation, allowing deployment on embedded systems. C implementation with bindings for Python, MATLAB, Julia.
+> A QP solver deployable to embedded systems via code generation. Implemented in C with bindings for Python, MATLAB, and Julia.
 
 > **Key papers**
-> - [Hogan, "Impedance Control: An Approach to Manipulation" (ASME JDSMC 1985)](https://doi.org/10.1115/1.3140702) — the original paper on impedance control. Presents a framework that unifies position control and force control.
-> - [Khatib, "A Unified Approach for Motion and Force Control of Robot Manipulators: The Operational Space Formulation" (IEEE RA 1987)](https://doi.org/10.1109/JRA.1987.1087068) — the original paper on Operational Space Control. Foundations of task-space dynamics derivation and control.
-> - [Khazoom et al., "Tailoring Solution Accuracy for Fast Whole-Body MPC" (RA-L 2024, arXiv:2407.10789)](https://arxiv.org/abs/2407.10789) — a recent approach to real-time whole-body MPC.
+> - [Hogan, "Impedance Control: An Approach to Manipulation: Part I—Theory" (ASME JDSMC 107(1), 1985)](https://doi.org/10.1115/1.3140702) — the original paper on impedance control (Part I of a three-part series).
+> - [Khatib, "A Unified Approach for Motion and Force Control of Robot Manipulators: The Operational Space Formulation" (IEEE JRA 1987)](https://doi.org/10.1109/JRA.1987.1087068) — the original paper on Operational Space Control (IEEE JRA 3(1):43–53).
+> - [Khazoom et al., "Tailoring Solution Accuracy for Fast Whole-Body Model Predictive Control of Legged Robots" (RA-L 2024, arXiv:2407.10789)](https://arxiv.org/abs/2407.10789) — solves a single SQP iteration's QP subproblem to low accuracy via ADMM (OSQP) to run whole-body NMPC in real time; executed at 90 Hz (dt=25 ms) on the MIT Humanoid hardware.
 
 ---
 
 ## Technical Timeline
 
 ```
-1922 ── PID control concept formalized (Minorsky)
+1922 ── PID control formalized from automatic ship steering stability analysis (Minorsky)
 1960 ── State-space theory (Kalman)
 1960 ── LQR (Kalman)
+1981 ── H-infinity optimal sensitivity problem formulated (Zames)
 1985 ── Impedance Control concept (Hogan)
 1987 ── Operational Space Control (Khatib)
-1990s ─ Robust control (H-infinity) theory established; early application attempts
-2004 ── Real-time MPC becomes practical
-2020s ─ Boston Dynamics Atlas: publicly demonstrated MPC covering whole-body motion and forces applied to objects
+1989 ── State-space solution to H-infinity control (Doyle, Glover, Khargonekar, Francis)
+2002 ── Explicit MPC (Bemporad et al.): fast-sampling MPC via offline piecewise-linear control laws
+2010 ── Fast online MPC (Wang & Boyd): structure-exploiting online QP reaching 200 Hz on the paper's benchmark
+2023 ── Boston Dynamics Atlas: public technical description of MPC covering whole-body motion and object forces
 ```
 
 ---
 
-The references above develop the formal proofs and solver internals behind each method; experiment by running the code snippets and varying gains, weights, and horizons to see the closed-loop response shift directly. Notice one common assumption across PID, LQR, impedance control, and WBC: each takes a reference state or desired motion as given (and short-horizon MPC still looks only a few steps ahead). Where do globally collision-free, dynamically feasible trajectories from A to B come from? Answering that question is the subject of Ch. 7, on motion planning and trajectory optimization.
+Every controller in this chapter assumes that a target state or reference trajectory `r(t)` is already given. In a real task, however, the robot must first decide which path reaches a cup on a cluttered desk without hitting obstacles and how to generate a smooth reference trajectory within torque and velocity limits. Motion planning and trajectory optimization, which solve that upstream problem, follow in Ch. 7.
